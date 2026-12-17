@@ -748,7 +748,7 @@ function createAIPanel() {
             <option value="${SUBJECT_CN}">${SUBJECT_CN}</option>
             <option value="Phẩm chất">Phẩm chất</option>
             <option value="Năng lực chung">Năng lực chung</option>
-            <option value="Năng lực đặc thù (Lớp 1,2)">Năng lực đặc thù (Lớp 1,2,)</option>
+            <option value="Năng lực đặc thù (Lớp 1,2)">Năng lực đặc thù (Lớp 1,2)</option>
             <option value="Năng lực đặc thù (Lớp 3,4,5)">Năng lực đặc thù (Lớp 3,4,5)</option>
         </select>
 
