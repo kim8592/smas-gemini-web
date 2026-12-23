@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      3.8
+// @version      4.3.1
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
 // @homepageURL  https://github.com/kim8592/smas-gemini-web
 // @supportURL   https://github.com/kim8592/smas-gemini-web/issues
+// @updateURL    https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/smas-gemini-web.user.js
+// @downloadURL  https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/smas-gemini-web.user.js
 // @match        https://*.vtsmas.vn/*
 // @match        http://*.vtsmas.vn/*
 // @match        https://gemini.google.com/*
@@ -22,7 +24,8 @@
 'use strict';
 /* ==========================================================
    DANH MỤC BÀI HỌC - SÁCH "KẾT NỐI TRI THỨC VỚI CUỘC SỐNG"
-   Tin học 3,4,5 và Công nghệ 3,4,5.
+   Đủ các môn: Toán, Tiếng Việt, TNXH, Đạo đức, GDTC, Âm nhạc, Mĩ thuật, HĐTN, Khoa học, LS-ĐL, Tin học, Công nghệ
+   (theo phân phối chương trình; đã bỏ các bài Luyện tập, Kiểm tra - đánh giá).
    Thầy/cô có thể sửa tên bài, thêm/bớt bài ngay tại đây.
    Cấu trúc: lessons[lớp] = [ { group: "Tên chủ đề/phần", items: ["Bài..."] } ]
    ========================================================== */
@@ -3702,23 +3705,35 @@ function collectData(category, mode) {
     return dataForAI;
 }
 
+const COMP_MAX_CHARS = 400;          // giới hạn độ dài 1 nhận xét năng lực đặc thù
+// Phòng khi Gemini viết quá dài: cắt tại dấu câu gần nhất để không đứt giữa chữ
+function limitComment(text, max) {
+    const t = text.normalize('NFC').trim();
+    if (t.length <= max) return t;
+    const head = t.slice(0, max);
+    let cut = Math.max(head.lastIndexOf('.'), head.lastIndexOf(';'), head.lastIndexOf(','));
+    if (cut < max / 2) cut = head.slice(0, max - 1).lastIndexOf(' ');
+    if (cut <= 0) cut = max - 1;
+    return head.slice(0, cut).replace(/[\s.,;]+$/, '') + '.';
+}
+
 /* ============================== NĂNG LỰC ĐẶC THÙ: BIỂU HIỆN THEO MÔN HỌC ============================== */
 // Mỗi năng lực đặc thù gắn với môn học tương ứng. Gemini dùng phần "biểu hiện" để nhận xét đúng năng lực, không nhận xét chung chung.
 function getNldtInfo(name, isLop12) {
     const info = {
         "Ngôn ngữ": {
-            mon: isLop12 ? "Tiếng Việt" : "Tiếng Việt, Tiếng Anh",
-            bieuhien: "nghe - nói - đọc - viết: đọc đúng, đọc to rõ ràng, đọc hiểu; viết đúng chính tả, chữ viết và trình bày; viết câu, đoạn văn; vốn từ và cách diễn đạt; mạnh dạn phát biểu, kể chuyện" + (isLop12 ? "" : "; nghe, nói, đọc, viết Tiếng Anh ở mức đơn giản")
+            mon: "Tiếng Việt",
+            bieuhien: "nghe - nói - đọc - viết: đọc đúng, đọc to rõ ràng, đọc hiểu; viết đúng chính tả, chữ viết và trình bày; viết câu, đoạn văn; vốn từ và cách diễn đạt; mạnh dạn phát biểu, kể chuyện"
         },
         "Tính toán": {
             mon: "Toán",
             bieuhien: "nắm số và phép tính, tính nhanh và chính xác; giải bài toán có lời văn; nhận biết hình học và đo lường; suy luận, lập luận; trình bày bài giải rõ ràng; cẩn thận, biết kiểm tra lại bài"
         },
         "Khoa học": {
-            mon: isLop12 ? "Tự nhiên và Xã hội" : "Tự nhiên và Xã hội (lớp 3), Khoa học và Lịch sử - Địa lí (lớp 4, 5)",
+            mon: isLop12 ? "Tự nhiên và Xã hội" : "Tự nhiên và Xã hội (lớp 3), Khoa học (lớp 4, 5)",
             bieuhien: isLop12
                 ? "quan sát, nhận biết về gia đình, trường học, cộng đồng, cây cối, con vật, cơ thể người; giữ gìn sức khỏe và an toàn; đặt câu hỏi, nêu nhận xét về sự vật, hiện tượng; vận dụng vào cuộc sống, bảo vệ môi trường"
-                : "quan sát, tìm hiểu và giải thích hiện tượng tự nhiên, xã hội; giữ gìn sức khỏe, bảo vệ môi trường; với lớp 4, 5 còn có nhận biết sự kiện lịch sử, địa danh, đọc bản đồ, lược đồ; vận dụng kiến thức vào thực tế"
+                : "quan sát, tìm hiểu và giải thích hiện tượng tự nhiên; giữ gìn sức khỏe, bảo vệ môi trường; vận dụng kiến thức vào thực tế"
         },
         "Công nghệ": {
             mon: "Công nghệ",
@@ -3742,6 +3757,7 @@ function getNldtInfo(name, isLop12) {
 
 function buildNldtPrompt(category, dataForAI, note) {
     const isLop12 = category.includes("1,2");
+    const grade = document.getElementById('ai-comp-grade').value;
     // Lấy tên các năng lực thật sự có mức đạt trong dữ liệu (giữ đúng thứ tự)
     const names = [];
     dataForAI.forEach(line => {
@@ -3755,14 +3771,14 @@ function buildNldtPrompt(category, dataForAI, note) {
         return `         - ${n} (môn: ${i.mon}): ${i.bieuhien}`;
     }).join('\n');
 
-    return `Viết đúng ${dataForAI.length} dòng nhận xét về năng lực đặc thù của học sinh tiểu học (${isLop12 ? "lớp 1, 2" : "lớp 3, 4, 5"}).
+    return `Viết đúng ${dataForAI.length} dòng nhận xét về năng lực đặc thù của học sinh lớp ${grade}. Nội dung phải đúng trình độ lớp ${grade}, không nêu yêu cầu cao hơn.
          Mỗi em 1 dòng, bắt đầu bằng "Em ". Câu nhận xét như giáo viên viết thật.
          Dữ liệu mỗi em gồm mức đạt của từng năng lực. Với MỖI năng lực có ghi mức đạt của em đó, hãy nhận xét đúng biểu hiện của năng lực ấy theo gợi ý bên dưới, theo đúng thứ tự năng lực trong dữ liệu. Không nhận xét năng lực nào không có trong dữ liệu của em đó, không lấy biểu hiện của năng lực này gán sang năng lực khác.
          Biểu hiện của từng năng lực (chỉ để hiểu em làm được gì, hãy chọn 1-2 biểu hiện phù hợp, không liệt kê hết):
 ${nldtText}
          Quy tắc theo từng năng lực: Mức T thì khen. Mức H/Đ thì khen nhẹ và nêu hướng phát huy, không dùng từ giỏi, rất tốt, tốt, xuất sắc, nổi bật. Mức C thì nêu hạn chế cụ thể của năng lực đó và hướng khắc phục.
          Mỗi em dùng cách diễn đạt khác nhau, tránh lặp lại y hệt. Không nêu tên môn học, tên bài, tên lớp, tên sách; diễn đạt bằng việc làm cụ thể của em. Không bịa chi tiết cụ thể.
-         Mỗi nhận xét nằm trên một dòng duy nhất, gồm 2-4 câu ngắn, không quá 450 ký tự.
+         Mỗi nhận xét nằm trên một dòng duy nhất, gồm 2-4 câu ngắn, không quá ${COMP_MAX_CHARS} ký tự (tính cả dấu cách).
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
          Ghi chú thêm: ${note}.
@@ -3773,13 +3789,15 @@ ${nldtText}
 function buildPrompt(category, dataForAI, note) {
     if (category.includes("Năng lực đặc thù")) return buildNldtPrompt(category, dataForAI, note);
     let subjectContext = "";
+    let contentName = category;
     if (isSubjectWithGrade(category)) {
         const grade = document.getElementById('ai-grade').value;
         const lessons = getSelectedLessons();
         const subjectName = document.getElementById('ai-subject').value;
+        contentName = subjectName;
         const focus = getFocus(subjectName);
         const lessonText = lessons.length > 0
-            ? `\n         Các bài học đã học trong giai đoạn này:\n         - ${lessons.join('\n         - ')}\n         Chỉ dùng danh sách bài trên để hiểu em đã được học những nội dung và kĩ năng gì. TUYỆT ĐỐI không ghi tên bài, số bài, tên chủ đề trong nhận xét; chỉ nhận xét về kiến thức, kĩ năng, thái độ của em.`
+            ? `\n         Các bài học đã học trong giai đoạn này:\n         - ${lessons.join('\n         - ')}\n         YÊU CẦU QUAN TRỌNG: mỗi nhận xét phải gắn với kiến thức hoặc kĩ năng CỤ THỂ của 1 đến 2 nội dung trong danh sách trên, diễn đạt tự nhiên như lời giáo viên (ví dụ: thuộc bảng nhân, nhận biết được các hình, đọc diễn cảm đoạn văn, biết sử dụng đúng dụng cụ). Luân phiên các nội dung khác nhau giữa các em, không liệt kê hết tất cả. Không viết chung chung kiểu chỉ nói học tập tốt, chăm chỉ, tích cực mà không có nội dung cụ thể. TUYỆT ĐỐI không ghi số bài, không chép nguyên tên bài hay tên chủ đề, không ghi chữ "Bài" hay "Chủ đề" kèm tên.`
             : "";
         subjectContext = `
          Bối cảnh: môn ${subjectName} lớp ${grade}, sách Kết nối tri thức với cuộc sống.${lessonText}
@@ -3789,11 +3807,11 @@ function buildPrompt(category, dataForAI, note) {
          Không nhắc tên lớp, tên sách, tên môn học, tên bài hay tên chủ đề trong nhận xét.`;
     }
 
-    return `Viết đúng ${dataForAI.length} dòng nhận xét cho nội dung "${category}".
-         Mỗi em 1 dòng, bắt đầu bằng "Em ".
+    return `Viết đúng ${dataForAI.length} dòng nhận xét cho nội dung "${contentName}". 
+         Mỗi em 1 dòng, bắt đầu bằng "Em ". 
          Câu nhận xét như giáo viên viết thật.
         Quy tắc: Mức T thì khen.
-         Mức H/Đ thì khen nhẹ và nêu hướng phát huy.không dùng từ giỏi, rất tốt, tốt, xuất sắc, nổi bật.
+         Mức H/Đ thì khen nhẹ và nêu hướng phát huy.không dùng từ giỏi, rất tốt, tốt, xuất săc, nổi bậc.
          Mức C thì nêu hạn chế, nêu hướng khắc phục.${subjectContext}
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
@@ -3814,7 +3832,7 @@ async function distributeComments(rawText) {
     const category = document.getElementById('ai-category').value;
     const allRows = Array.from(document.querySelectorAll('tr')).filter(r => r.querySelector('td') && r.getClientRects().length > 0);
 
-    let idx = 0, needed = 0;
+    let idx = 0;
     for (const row of allRows) {
         const cells = row.querySelectorAll('td');
         if (cells.length < 5 || getComputedStyle(cells[1]).color === 'rgb(255, 0, 0)') continue;
@@ -3835,19 +3853,17 @@ async function distributeComments(rawText) {
             hasData = target && target.value;
         }
 
-        if (hasData) needed++;
         if (hasData && lines[idx]) {
             const textareas = Array.from(row.querySelectorAll('textarea[id^="comment_"]'));
             const field = (mode === 'GK') ? textareas[0] : textareas[textareas.length - 1];
             if (field) {
-                simulatePaste(field, lines[idx]);
+                simulatePaste(field, category.includes("Năng lực đặc thù") ? limitComment(lines[idx], COMP_MAX_CHARS) : lines[idx]);
                 idx++;
                 setStatus(`✅ Ghi: ${idx}/${lines.length}`);
                 await sleep(150);
             }
         }
     }
-    if (idx < needed) alert('⚠️ Chỉ có ' + idx + ' nhận xét cho ' + needed + ' học sinh. Em cuối chưa có nhận xét, thầy/cô kiểm tra lại kết quả Gemini rồi ghi bổ sung.');
     return idx;
 }
 
@@ -4150,6 +4166,285 @@ function runGeminiSide() {
     }, 2000);
 }
 
+/* ============================== BÁO CÓ BẢN MỚI (không phụ thuộc vào tự cập nhật của Tampermonkey) ============================== */
+const UPDATE_RAW_URL = 'https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/smas-gemini-web.user.js';
+function currentVersion() {
+    try { if (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) return String(GM_info.script.version); } catch (e) {}
+    return '?';
+}
+// So sánh số phiên bản dạng 3.10.1: trả về >0 nếu a mới hơn b
+function cmpVersion(a, b) {
+    const pa = String(a).split('.').map(x => parseInt(x, 10) || 0);
+    const pb = String(b).split('.').map(x => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const d = (pa[i] || 0) - (pb[i] || 0);
+        if (d !== 0) return d;
+    }
+    return 0;
+}
+function showUpdateBanner(newVer, tries) {
+    if (document.getElementById('ai-update-banner')) return;
+    const c = document.getElementById('ai-smas-container');
+    if (!c) { if ((tries || 0) < 10) setTimeout(() => showUpdateBanner(newVer, (tries || 0) + 1), 3000); return; }
+    const b = document.createElement('div');
+    b.id = 'ai-update-banner';
+    b.style = 'clear:both; float:right; margin-top:5px; max-width:240px; background:#fff3cd; color:#664d03; border:1px solid #e0a800; border-radius:6px; padding:5px 8px; font-size:11px; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.3); line-height:1.4;';
+    b.textContent = '🔔 Có bản mới ' + newVer + ' (đang dùng ' + currentVersion() + '). Bấm vào đây để cập nhật, bấm "Cập nhật/Update" ở trang hiện ra, rồi nhấn F5 trang này.';
+    b.onclick = () => { window.open(UPDATE_RAW_URL, '_blank'); };
+    const panel = document.getElementById('ai-smas-panel');
+    c.insertBefore(b, panel && panel.parentNode === c ? panel : null);
+}
+async function checkForUpdate() {
+    if (IS_GEMINI) return;
+    const known = String(bus.get('latestVersion', ''));       // bản mới đã thấy lần trước: hiện lại sau khi F5
+    if (known && cmpVersion(known, currentVersion()) > 0) showUpdateBanner(known, 0);
+    const last = Number(bus.get('lastUpdateCheck', 0)) || 0;
+    if (Date.now() - last < 6 * 3600 * 1000) return;          // tối đa 6 giờ kiểm tra một lần
+    bus.set('lastUpdateCheck', Date.now());
+    try {
+        const res = await fetch(UPDATE_RAW_URL + '?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) return;
+        const text = await res.text();
+        const m = text.match(/\/\/\s*@version\s+([0-9][0-9.]*)/);
+        if (!m) return;
+        bus.set('latestVersion', m[1]);
+        if (cmpVersion(m[1], currentVersion()) > 0) showUpdateBanner(m[1], 0);
+    } catch (e) { /* trang chặn kết nối hoặc mất mạng: bỏ qua, không báo lỗi */ }
+}
+
+/* ============================== CHÉP MỨC ĐẠT: MÔN HỌC -> NĂNG LỰC ĐẶC THÙ ============================== */
+// Quy đổi mức đạt: môn học (T/H/C) -> năng lực (T/Đ/C)
+const XFER_CONVERT = { 'T': 'T', 'H': 'Đ', 'Đ': 'Đ', 'C': 'C' };
+const XFER_RANK = { 'C': 0, 'Đ': 1, 'T': 2 };
+const XFER_SUBJECTS = ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Khoa học", "Công nghệ", "Tin học", "Mĩ thuật", "Giáo dục thể chất"];
+const XFER_SHORT = { 'Tiếng Việt': 'TV', 'Toán': 'Toán', 'Tự nhiên và Xã hội': 'TNXH', 'Khoa học': 'KH', 'Công nghệ': 'CN', 'Tin học': 'Tin', 'Âm nhạc': 'Âm nhạc', 'Mĩ thuật': 'Mĩ thuật', 'Giáo dục thể chất': 'GDTC' };
+const XFER_COMPS = ["Ngôn ngữ", "Tính toán", "Khoa học", "Công nghệ", "Tin học", "Thẩm mỹ", "Thể chất"];
+// Gợi ý: năng lực nào lấy từ môn nào (Thẩm mỹ chỉ lấy từ Mĩ thuật)
+const COMP_SOURCES = {
+    "Ngôn ngữ": ["Tiếng Việt"],
+    "Tính toán": ["Toán"],
+    "Khoa học": ["Tự nhiên và Xã hội", "Khoa học"],
+    "Công nghệ": ["Công nghệ"],
+    "Tin học": ["Tin học"],
+    "Thẩm mỹ": ["Mĩ thuật"],
+    "Thể chất": ["Giáo dục thể chất"]
+};
+
+function normName(t) {
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+        .toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// Kho dữ liệu: subjects[tên môn][GK|CK] = { savedAt, rows: [{stt, name, val}] }
+function loadXfer() {
+    try {
+        const o = JSON.parse(bus.get('xfer', '') || '{}');
+        if (!o || !o.subjects) return { subjects: {} };
+        Object.keys(o.subjects).forEach(n => {          // đổi dữ liệu dạng cũ (bản 4.0) sang dạng mới
+            const v = o.subjects[n];
+            if (v && v.rows && v.mode) o.subjects[n] = { [v.mode]: { savedAt: v.savedAt, rows: v.rows } };
+        });
+        return o;
+    } catch (e) { return { subjects: {} }; }
+}
+function saveXfer(o) { bus.set('xfer', JSON.stringify(o)); }
+
+// Các dòng học sinh đang hiện trên trang (bỏ dòng tên màu đỏ, giống phần nhận xét)
+function xferRows() {
+    return Array.from(document.querySelectorAll('tr'))
+        .filter(r => r.querySelector('td') && r.getClientRects().length > 0)
+        .map(row => ({ row: row, cells: row.querySelectorAll('td') }))
+        .filter(o => o.cells.length >= 5 && getComputedStyle(o.cells[1]).color !== 'rgb(255, 0, 0)');
+}
+
+// Tiêu đề (cố gắng đoán) của cột thứ colIdx, chỉ để thầy/cô đối chiếu
+function xferHeaderText(colIdx) {
+    try {
+        const first = xferRows()[0];
+        if (!first) return '';
+        const table = first.row.closest('table');
+        const trs = Array.from(table.querySelectorAll('tr')).filter(r => r.getClientRects().length > 0);
+        const occ = [], parts = [];
+        let r = 0;
+        for (const tr of trs) {
+            if (tr === first.row) break;
+            occ[r] = occ[r] || [];
+            let c = 0;
+            Array.from(tr.children).forEach(cell => {
+                while (occ[r][c]) c++;
+                const cs = cell.colSpan || 1, rs = cell.rowSpan || 1;
+                for (let i = 0; i < rs; i++) { occ[r + i] = occ[r + i] || []; for (let j = 0; j < cs; j++) occ[r + i][c + j] = true; }
+                if (colIdx >= c && colIdx < c + cs) {
+                    const t = (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (t && parts[parts.length - 1] !== t) parts.push(t);
+                }
+                c += cs;
+            });
+            r++;
+        }
+        return parts.join(' / ').slice(0, 80);
+    } catch (e) { return ''; }
+}
+
+// Cho thầy/cô bấm vào 1 ô để chọn cột (Esc để hủy)
+function xferPickColumn() {
+    return new Promise(resolve => {
+        const cleanup = () => {
+            document.removeEventListener('click', onClick, true);
+            document.removeEventListener('keydown', onKey, true);
+            document.body.style.cursor = '';
+        };
+        const onClick = ev => {
+            const td = ev.target && ev.target.closest ? ev.target.closest('td') : null;
+            if (!td || td.closest('#ai-smas-container')) return;
+            ev.preventDefault(); ev.stopPropagation();
+            cleanup();
+            const tdIdx = Array.from(td.parentElement.children).filter(c => c.tagName === 'TD').indexOf(td);
+            resolve({ index: tdIdx >= 0 ? tdIdx : td.cellIndex, text: xferHeaderText(td.cellIndex) });
+        };
+        const onKey = ev => { if (ev.key === 'Escape') { cleanup(); resolve(null); } };
+        document.addEventListener('click', onClick, true);
+        document.addEventListener('keydown', onKey, true);
+        document.body.style.cursor = 'crosshair';
+    });
+}
+// Đối chiếu tiêu đề cột vừa bấm với năng lực và kỳ đang chọn. Trả về lời cảnh báo (hoặc '' nếu khớp / không đọc được tiêu đề)
+function xferColumnWarning(headerText, comp, term) {
+    const h = normName(headerText);
+    if (!h) return '';
+    const compKey = { "Ngôn ngữ": "ngon ngu", "Tính toán": "tinh toan", "Khoa học": "khoa hoc", "Công nghệ": "cong nghe", "Tin học": "tin hoc", "Thẩm mỹ": "tham my", "Thể chất": "the chat" }[comp];
+    const has = re => re.test(' ' + h + ' ');
+    const gk = has(/ (giua|gk|gki|hk1 gk) /) || h.indexOf('giua') >= 0;
+    const ck = has(/ (cuoi|ck|cki) /) || h.indexOf('cuoi') >= 0;
+    const issues = [];
+    if (compKey && h.indexOf(compKey) < 0) issues.push('tiêu đề cột không thấy chữ "' + comp + '"');
+    if (term === 'GK' && ck && !gk) issues.push('tiêu đề cột có vẻ là cuối kỳ, trong khi đang chọn giữa kỳ');
+    if (term === 'CK' && gk && !ck) issues.push('tiêu đề cột có vẻ là giữa kỳ, trong khi đang chọn cuối kỳ');
+    return issues.length ? ('Cột vừa bấm: "' + headerText + '" - ' + issues.join('; ') + '.') : '';
+}
+function xferHighlight(colIdx, on) {
+    xferRows().forEach(o => { const c = o.cells[colIdx]; if (c) c.style.outline = on ? '2px solid #28a745' : ''; });
+}
+
+// Bước 1: lấy mức đạt của môn học đang mở (theo kỳ đang chọn)
+function xferCapture(label) {
+    const mode = document.querySelector('input[name="ai-mode"]:checked').value;
+    const out = [];
+    xferRows().forEach(o => {
+        const inputs = Array.from(o.row.querySelectorAll('input[maxlength="1"]'));
+        const target = (mode === 'GK') ? (o.cells[2] && o.cells[2].querySelector('input')) : inputs[1];
+        const val = ((target && target.value) || '').trim().toUpperCase();
+        if (['T', 'H', 'Đ', 'C'].includes(val)) out.push({ stt: (o.cells[0].innerText || '').trim(), name: (o.cells[1].innerText || '').trim(), val: val });
+    });
+    if (out.length === 0) return { ok: false, msg: 'Không thấy mức đạt T/H/Đ/C trên trang này. Hãy mở trang điểm của môn học.' };
+    const st = loadXfer();
+    st.subjects[label] = st.subjects[label] || {};
+    st.subjects[label][mode] = { savedAt: Date.now(), rows: out };
+    saveXfer(st);
+    return { ok: true, count: out.length, mode: mode };
+}
+
+// Bước 2: lập kế hoạch ghi (chưa ghi gì)
+function xferPlan(colIdx, term, sourceNames, rule, overwrite) {
+    const st = loadXfer();
+    const sources = sourceNames.filter(n => st.subjects[n] && st.subjects[n][term]);
+    if (sources.length === 0) return { error: 'Chưa có mức đạt ' + (term === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ' của môn đã chọn. Hãy làm Bước 1 (đúng kỳ) hoặc tick môn ở mục "Lấy từ môn".' };
+
+    // tra cứu theo tên học sinh (không theo số thứ tự, tránh lệch khi danh sách khác nhau)
+    const maps = {};
+    sources.forEach(n => {
+        const m = {}, dup = {};
+        st.subjects[n][term].rows.forEach(r => { const k = normName(r.name); if (k in m) dup[k] = true; m[k] = r.val; });
+        Object.keys(dup).forEach(k => { m[k] = null; });   // trùng tên: không tự đoán
+        maps[n] = m;
+    });
+
+    const items = [];
+    xferRows().forEach(o => {
+        const cell = o.cells[colIdx];
+        const input = cell && cell.querySelector('input');
+        const name = (o.cells[1].innerText || '').trim();
+        const key = normName(name);
+        const item = { stt: (o.cells[0].innerText || '').trim(), name: name, input: input, src: {}, newVal: '', existing: input ? (input.value || '').trim().toUpperCase() : '', action: '' };
+        if (!input) { item.action = 'noinput'; items.push(item); return; }
+        const vals = [];
+        sources.forEach(n => { const v = maps[n][key]; if (v) { item.src[n] = v; vals.push(XFER_CONVERT[v]); } });
+        if (vals.length === 0) { item.action = 'nomatch'; items.push(item); return; }
+        item.newVal = vals.reduce((a, b) => (rule === 'max' ? (XFER_RANK[b] > XFER_RANK[a] ? b : a) : (XFER_RANK[b] < XFER_RANK[a] ? b : a)));
+        if (item.existing && item.existing === item.newVal) item.action = 'same';
+        else if (item.existing && !overwrite) item.action = 'keep';
+        else item.action = 'write';
+        items.push(item);
+    });
+    return { items: items, sources: sources };
+}
+
+function xferSetValue(input, val) {
+    input.focus();
+    try {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, val);
+    } catch (e) { input.value = val; }
+    ['keydown', 'keypress', 'input', 'keyup', 'change', 'blur'].forEach(ev => {
+        input.dispatchEvent(new Event(ev, { bubbles: true, cancelable: true }));
+    });
+}
+async function xferExecute(plan) {
+    let n = 0, fail = 0;
+    for (const it of plan.items) {
+        if (it.action !== 'write') continue;
+        xferSetValue(it.input, it.newVal);
+        if ((it.input.value || '').toUpperCase() === it.newVal) n++; else fail++;
+        await sleep(40);
+    }
+    return { written: n, failed: fail };
+}
+
+// Mô tả cấu trúc bảng (không có tên học sinh) để gửi tác giả khi cần chỉnh
+function xferDump() {
+    const lines = [];
+    const rows = xferRows();
+    lines.push('Trang: ' + location.hostname + location.pathname);
+    if (rows.length === 0) { lines.push('Không thấy dòng học sinh nào.'); return lines.join('\n'); }
+    const first = rows[0];
+    lines.push('Số dòng học sinh: ' + rows.length + ' | số ô mỗi dòng: ' + first.cells.length);
+    const table = first.row.closest('table');
+    const trs = Array.from(table.querySelectorAll('tr')).filter(r => r.getClientRects().length > 0);
+    const occ = [];
+    let r = 0;
+    for (const tr of trs) {
+        if (tr === first.row) break;
+        occ[r] = occ[r] || [];
+        let c = 0;
+        const parts = [];
+        Array.from(tr.children).forEach(cell => {
+            while (occ[r][c]) c++;
+            const cs = cell.colSpan || 1, rs = cell.rowSpan || 1;
+            for (let i = 0; i < rs; i++) { occ[r + i] = occ[r + i] || []; for (let j = 0; j < cs; j++) occ[r + i][c + j] = true; }
+            parts.push('[c' + (c + 1) + (cs > 1 ? '..' + (c + cs) : '') + (rs > 1 ? ' hàng' + rs : '') + '] ' + (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40));
+            c += cs;
+        });
+        lines.push('Tiêu đề hàng ' + (r + 1) + ': ' + parts.join(' | '));
+        r++;
+    }
+    rows.slice(0, 2).forEach((o, k) => {
+        const parts = [];
+        Array.from(o.cells).forEach((cell, i) => {
+            let d;
+            if (i < 2) d = '(ẩn)';
+            else {
+                const inp = cell.querySelector('input');
+                if (inp) d = 'ô nhập(maxlength=' + (inp.getAttribute('maxlength') || '-') + ', giá trị=' + (inp.value || '').slice(0, 3) + ')';
+                else if (cell.querySelector('textarea')) d = 'textarea';
+                else if (cell.querySelector('select')) d = 'select';
+                else d = 'chữ(' + (cell.innerText || '').trim().length + ' ký tự)';
+            }
+            parts.push('[' + (i + 1) + '] ' + d);
+        });
+        lines.push('Dòng học sinh ' + (k + 1) + ': ' + parts.join(' '));
+    });
+    return lines.join('\n');
+}
+
 /* ============================== GIAO DIỆN ============================== */
 function createAIPanel() {
     if (document.getElementById('ai-smas-container')) return;
@@ -4194,6 +4489,11 @@ function createAIPanel() {
             <option value="Năng lực đặc thù (Lớp 3,4,5)">Năng lực đặc thù (Lớp 3,4,5)</option>
         </select>
 
+        <div id="ai-comp-grade-box" style="display:none; margin-top:6px; font-size:12px; font-weight:bold; color:#333;">
+            Học sinh đang học:
+            <select id="ai-comp-grade" style="padding:4px; border-radius:4px; border:1px solid #ccc; font-size:12px;"></select>
+        </div>
+
         <div id="ai-subject-box" style="display:none; margin-top:6px; border:1px solid #ddd; padding:6px; border-radius:5px; background:#f1f8f3;">
             <div style="display:flex; gap:4px; margin-bottom:5px; align-items:center;">
                 <select id="ai-grade" style="width:66px; padding:4px; border-radius:4px; border:1px solid #ccc; font-size:12px;">
@@ -4221,6 +4521,34 @@ function createAIPanel() {
         <textarea id="ai-user-prompt" style="width:100%; height:38px; margin-bottom:6px; font-size:12px; box-sizing:border-box;" placeholder="Ghi chú thêm nội dung khen/nhắc nhở..."></textarea>
         <button id="btn-run-auto" style="width:100%; padding:9px; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">🚀 BẮT ĐẦU GHI</button>
         <p id="ai-stt" style="font-size:11px; margin:5px 0; text-align:center; color:blue;">Sẵn sàng!</p>
+
+        <details id="ai-xfer" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px; margin-top:4px;">
+            <summary style="cursor:pointer; color:#555; font-weight:bold;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
+            <div style="margin:6px 0 3px; color:#555;"><b>Bước 1</b> (ở trang điểm môn học, chọn đúng Giữa kỳ / Cuối kỳ ở trên): chọn môn rồi bấm lấy.</div>
+            <div style="display:flex; gap:4px;">
+                <select id="ai-xfer-subject" style="flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
+                <button type="button" id="ai-xfer-capture" style="padding:4px 8px; font-size:11px; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer;">📥 Lấy mức đạt</button>
+            </div>
+            <div id="ai-xfer-saved" style="color:#666; margin:3px 0;">Chưa lấy môn nào.</div>
+            <div style="margin:6px 0 3px; color:#555;"><b>Bước 2</b> (ở trang Năng lực đặc thù): chọn năng lực, kỳ, rồi <b>bấm chọn cột đích</b>.</div>
+            <div style="display:flex; gap:4px;">
+                <select id="ai-xfer-comp" style="flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
+                <select id="ai-xfer-term" style="display:none;"><option value="GK">Giữa kỳ</option><option value="CK">Cuối kỳ</option></select>
+            </div>
+            <div id="ai-xfer-col" style="color:#444; margin:4px 0;"></div>
+            <button type="button" id="ai-xfer-pick" style="width:100%; padding:5px; font-size:11px; background:#fff3cd; color:#664d03; border:1px solid #e0a800; border-radius:4px; cursor:pointer; font-weight:bold;">🎯 Chọn cột đích (bấm vào 1 ô trong đúng cột)</button>
+            <div style="margin:6px 0 2px; color:#555;">Lấy từ môn:</div>
+            <div id="ai-xfer-srcs" style="background:white; border:1px solid #eee; border-radius:4px; padding:3px 5px; min-height:18px;"></div>
+            <label style="display:flex; align-items:center; gap:5px; color:#555; margin:3px 0; cursor:pointer;"><input type="checkbox" id="ai-xfer-overwrite" checked> Ghi đè cả ô đã có mức</label>
+            <div style="color:#888; margin:2px 0 4px;">Quy đổi: T→T, H→Đ, C→C. Ghép theo <b>tên học sinh</b>.</div>
+            <div style="display:flex; gap:4px;">
+                <button type="button" id="ai-xfer-preview-btn" style="flex:1; padding:5px; font-size:11px; background:#007bff; color:white; border:none; border-radius:4px; cursor:pointer;">👁 Xem trước</button>
+                <button type="button" id="ai-xfer-clear" style="padding:5px 8px; font-size:11px; background:white; color:#555; border:1px solid #999; border-radius:4px; cursor:pointer;">🗑 Xóa đã lấy</button>
+            </div>
+            <div id="ai-xfer-preview" style="display:none; margin-top:6px; border:1px solid #ddd; border-radius:4px; padding:4px; background:#fafafa;"></div>
+            <button type="button" id="ai-xfer-dump" style="width:100%; margin-top:6px; padding:4px; font-size:10px; background:white; color:#777; border:1px dashed #bbb; border-radius:4px; cursor:pointer;">📋 Sao chép cấu trúc bảng (gửi tác giả nếu ghi sai cột)</button>
+            <textarea id="ai-xfer-dump-box" readonly style="display:none; width:100%; height:70px; margin-top:4px; font-size:10px; box-sizing:border-box;"></textarea>
+        </details>
 
         <details id="ai-more" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px;">
             <summary style="cursor:pointer; color:#555;">⚙️ Tùy chọn / ghi thủ công</summary>
@@ -4253,6 +4581,10 @@ function createAIPanel() {
     container.appendChild(mini);
     document.body.appendChild(container);   // hiện logo trước
     setHTML(panel, panelHTML);
+    const verEl = document.createElement('div');
+    verEl.style = 'text-align:center; font-size:10px; color:#999; margin-top:4px;';
+    verEl.textContent = 'Phiên bản ' + currentVersion();
+    panel.appendChild(verEl);
     container.appendChild(panel);
 
     const headLogo = document.getElementById('ai-logo-head');
@@ -4354,7 +4686,21 @@ function createAIPanel() {
         updateCount();
     }
 
+    const compGradeEl = document.getElementById('ai-comp-grade');
+    const fillCompGrades = () => {
+        const isComp = categoryEl.value.includes('Năng lực đặc thù');
+        document.getElementById('ai-comp-grade-box').style.display = isComp ? 'block' : 'none';
+        if (!isComp) return;
+        const grades = categoryEl.value.includes('1,2') ? ['1', '2'] : ['3', '4', '5'];
+        compGradeEl.textContent = '';
+        grades.forEach(g => { const o = document.createElement('option'); o.value = g; o.textContent = 'Lớp ' + g; compGradeEl.appendChild(o); });
+        const saved = String(bus.get('lastCompGrade', ''));
+        if (grades.includes(saved)) compGradeEl.value = saved;
+    };
+    compGradeEl.onchange = () => bus.set('lastCompGrade', compGradeEl.value);
+
     categoryEl.onchange = () => {
+        fillCompGrades();
         const on = isSubjectWithGrade(categoryEl.value);
         subjectBox.style.display = on ? 'block' : 'none';
         if (on && subjectEl.options.length === 0) fillSubjects();
@@ -4369,6 +4715,177 @@ function createAIPanel() {
     const savedGrade = bus.get('lastGrade', '3');
     if (['1', '2', '3', '4', '5'].includes(String(savedGrade))) gradeEl.value = String(savedGrade);
     fillSubjects();
+
+    // --- Chép mức đạt môn học -> năng lực đặc thù ---
+    const xSubj = document.getElementById('ai-xfer-subject');
+    const xComp = document.getElementById('ai-xfer-comp');
+    const xTerm = document.getElementById('ai-xfer-term');
+    const xCol = document.getElementById('ai-xfer-col');
+    const xSrcs = document.getElementById('ai-xfer-srcs');
+    const xSaved = document.getElementById('ai-xfer-saved');
+    const xPrev = document.getElementById('ai-xfer-preview');
+    const clearNodeX = el => { while (el.firstChild) el.removeChild(el.firstChild); };
+    XFER_SUBJECTS.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; xSubj.appendChild(o); });
+    XFER_COMPS.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = 'Năng lực ' + n; xComp.appendChild(o); });
+    // Bước 2 không chọn kỳ: kỳ được suy ra từ mức đạt môn học mà thầy/cô tick (mỗi mục ghi rõ giữa kỳ hay cuối kỳ)
+    const termOfTicked = () => {
+        const ts = Array.from(new Set(Array.from(xSrcs.querySelectorAll('input:checked')).map(i => i.dataset.term)));
+        return ts.length === 1 ? ts[0] : '';
+    };
+    const syncTerm = () => { const t = termOfTicked(); if (t) xTerm.value = t; };
+
+    // Cột đích do thầy/cô tự bấm chọn thủ công cho từng lần ghi (không nhớ lại, tránh ghi nhầm kỳ)
+    let curPick = null;
+    function loadPick() { return curPick; }
+    function refreshXferCol() {
+        const p = loadPick();
+        xCol.textContent = p ? ('Cột đích: cột thứ ' + (p.index + 1) + (p.text ? ' (' + p.text + ')' : '') + '. Bấm nút bên dưới nếu muốn chọn lại.')
+                             : 'Cột đích: CHƯA CHỌN. Hãy bấm nút bên dưới rồi bấm vào 1 ô trong đúng cột cần ghi.';
+        xCol.style.color = p ? '#1e7e34' : '#b00020';
+    }
+    function refreshXferSaved() {
+        const st = loadXfer();
+        const names = Object.keys(st.subjects);
+        xSaved.textContent = names.length === 0 ? 'Chưa lấy môn nào.' :
+            'Đã lấy: ' + names.map(n => (XFER_SHORT[n] || n) + ' [' + ['GK', 'CK'].filter(t => st.subjects[n][t]).map(t => (t === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ' ' + st.subjects[n][t].rows.length + ' em').join(', ') + ']').join('; ');
+    }
+    // Danh sách mức đạt môn học đã lấy (ghi rõ giữa kỳ / cuối kỳ); mặc định tick theo gợi ý nếu môn đó chỉ có một kỳ
+    function refreshXferSrcs() {
+        const st = loadXfer();
+        const keepTicked = Array.from(xSrcs.querySelectorAll('input:checked')).map(i => i.value);
+        const suggest = COMP_SOURCES[xComp.value] || [];
+        clearNodeX(xSrcs);
+        const entries = [];
+        Object.keys(st.subjects).forEach(n => ['GK', 'CK'].forEach(t => { if (st.subjects[n][t]) entries.push({ n: n, t: t, cnt: st.subjects[n][t].rows.length }); }));
+        if (entries.length === 0) { xSrcs.textContent = 'Chưa lấy môn nào. Làm Bước 1 trước.'; xSrcs.style.color = '#888'; return; }
+        xSrcs.style.color = '#222';
+        entries.forEach(e => {
+            const val = e.n + '|' + e.t;
+            const lab = document.createElement('label');
+            lab.style = 'display:flex; align-items:center; gap:5px; cursor:pointer; margin:1px 0;';
+            const cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = val;
+            cb.dataset.name = e.n; cb.dataset.term = e.t;
+            const oneTerm = entries.filter(x => x.n === e.n).length === 1;
+            cb.checked = keepTicked.length ? keepTicked.includes(val) : (suggest.includes(e.n) && oneTerm);
+            cb.addEventListener('change', syncTerm);
+            lab.appendChild(cb);
+            lab.appendChild(document.createTextNode((XFER_SHORT[e.n] || e.n) + ' - ' + (e.t === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ' (' + e.cnt + ' em)'));
+            xSrcs.appendChild(lab);
+        });
+        syncTerm();
+    }
+    xComp.addEventListener('change', () => { curPick = null; xSrcs.textContent = ''; refreshXferCol(); refreshXferSrcs(); });
+    xTerm.addEventListener('change', () => { refreshXferCol(); refreshXferSrcs(); });
+    document.getElementById('ai-xfer').addEventListener('toggle', () => { refreshXferCol(); refreshXferSaved(); refreshXferSrcs(); });
+    refreshXferCol(); refreshXferSaved(); refreshXferSrcs();
+
+    document.getElementById('ai-xfer-capture').onclick = () => {
+        const r = xferCapture(xSubj.value);
+        if (!r.ok) { setStatus('⚠️ ' + r.msg); return; }
+        refreshXferSaved(); refreshXferSrcs();
+        setStatus('✅ Đã lấy mức đạt môn ' + xSubj.value + ' (' + (r.mode === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + '): ' + r.count + ' em.');
+    };
+    document.getElementById('ai-xfer-clear').onclick = () => {
+        saveXfer({ subjects: {} });
+        refreshXferSaved(); refreshXferSrcs();
+        xPrev.style.display = 'none';
+        setStatus('🗑 Đã xóa mức đạt đã lấy.');
+    };
+    document.getElementById('ai-xfer-pick').onclick = async () => {
+        panel.style.display = 'none';          // thu bảng vào logo để không che cột cần bấm
+        setStatus('🎯 Bấm vào 1 ô trong đúng cột mức đạt của năng lực ' + xComp.value + '. Nhấn Esc để hủy.');
+        const p = await xferPickColumn();
+        panel.style.display = 'block';         // chọn xong (hoặc hủy) thì hiện lại bảng
+        mini.style.display = 'none';
+        if (!p) { setStatus('Đã hủy chọn cột.'); return; }
+        const hasInput = xferRows().some(o => o.cells[p.index] && o.cells[p.index].querySelector('input'));
+        if (!hasInput) { setStatus('Sẵn sàng!'); return alert('Ô vừa bấm không thuộc cột có ô nhập mức đạt. Thầy/cô bấm chọn lại, bấm vào một ô mức đạt của năng lực ' + xComp.value + '.'); }
+        const warn = xferColumnWarning(p.text, xComp.value, termOfTicked());
+        if (warn && !confirm(warn + '\n\nThầy/cô có chắc vẫn muốn ghi vào cột này?')) { setStatus('Đã hủy chọn cột. Hãy bấm chọn lại đúng cột.'); return; }
+        curPick = p;
+        refreshXferCol();
+        xferHighlight(p.index, true);
+        setTimeout(() => xferHighlight(p.index, false), 4000);
+        setStatus('✅ Đã chọn cột thứ ' + (p.index + 1) + (p.text ? ' (' + p.text + ')' : '') + ' cho năng lực ' + xComp.value + '. Cột được viền xanh 4 giây để thầy/cô kiểm tra.');
+    };
+    document.getElementById('ai-xfer-dump').onclick = async () => {
+        const txt = xferDump();
+        const box = document.getElementById('ai-xfer-dump-box');
+        box.value = txt; box.style.display = 'block'; box.select();
+        const ok = await copyText(txt);
+        setStatus(ok ? '📋 Đã sao chép cấu trúc bảng. Dán gửi cho tác giả.' : '📋 Hãy Ctrl+C nội dung trong ô rồi gửi cho tác giả.');
+    };
+
+    document.getElementById('ai-xfer-preview-btn').onclick = () => {
+        clearNodeX(xPrev);
+        xPrev.style.display = 'block';
+        const showErr = m => { const e = document.createElement('div'); e.style = 'color:#b00020;'; e.textContent = '⚠️ ' + m; xPrev.appendChild(e); };
+        const pick = loadPick();
+        if (!pick) { showErr('Chưa chọn cột đích. Bấm nút "🎯 Chọn cột đích" rồi bấm vào 1 ô trong đúng cột mức đạt của năng lực ' + xComp.value + '.'); return; }
+        const ticked = Array.from(xSrcs.querySelectorAll('input:checked'));
+        if (ticked.length === 0) { showErr('Hãy tick ít nhất một môn ở mục "Lấy từ môn".'); return; }
+        const termsTicked = Array.from(new Set(ticked.map(i => i.dataset.term)));
+        if (termsTicked.length > 1) { showErr('Thầy/cô đang tick cả mức đạt giữa kỳ và cuối kỳ. Chỉ tick các môn cùng một kỳ.'); return; }
+        xTerm.value = termsTicked[0];
+        const sources = ticked.map(i => i.dataset.name);
+        const plan = xferPlan(pick.index, xTerm.value, sources, 'min', document.getElementById('ai-xfer-overwrite').checked);
+        if (plan.error) { showErr(plan.error); return; }
+        plan.term = xTerm.value;
+        xferHighlight(pick.index, true);
+        setTimeout(() => xferHighlight(pick.index, false), 10000);
+
+        const cnt = a => plan.items.filter(i => i.action === a).length;
+        const head = document.createElement('div');
+        head.style = 'margin-bottom:3px; color:#1e7e34; font-weight:bold;';
+        head.textContent = 'Ghi vào cột thứ ' + (pick.index + 1) + (pick.text ? ' (' + pick.text + ')' : '') + ' [viền xanh trên bảng]';
+        xPrev.appendChild(head);
+        const cw = xferColumnWarning(pick.text, xComp.value, xTerm.value);
+        if (cw) { const w = document.createElement('div'); w.style = 'color:#b00020; margin-bottom:3px;'; w.textContent = '⚠️ ' + cw + ' Nếu sai, bấm "Chọn cột đích" để chọn lại.'; xPrev.appendChild(w); }
+        const sum = document.createElement('div');
+        sum.style = 'margin-bottom:4px; color:#222;';
+        sum.textContent = 'Năng lực ' + xComp.value + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ') ← ' + plan.sources.join(' + ') + '. Sẽ ghi: ' + cnt('write') + ' em | giữ nguyên (đã có mức): ' + cnt('keep') + ' | trùng sẵn: ' + cnt('same') + ' | không khớp tên: ' + cnt('nomatch') + (cnt('noinput') ? ' | không có ô nhập: ' + cnt('noinput') : '');
+        xPrev.appendChild(sum);
+
+        const box = document.createElement('div');
+        box.style = 'max-height:130px; overflow-y:auto; border:1px solid #eee; background:white;';
+        const label = { write: '✍️ ghi', keep: '⏸ giữ', same: '＝ sẵn', nomatch: '❓ không khớp', noinput: '⛔ không ô' };
+        plan.items.forEach(it => {
+            const line = document.createElement('div');
+            line.style = 'padding:2px 4px; border-bottom:1px solid #f0f0f0;' + (it.action === 'nomatch' || it.action === 'noinput' ? ' color:#b00020;' : '');
+            const srcTxt = Object.keys(it.src).map(n => (XFER_SHORT[n] || n) + ' ' + it.src[n]).join(', ');
+            line.textContent = it.stt + '. ' + it.name + ': ' + (srcTxt ? srcTxt + ' → ' + it.newVal : '—') + (it.existing ? ' (đang là ' + it.existing + ')' : '') + '  ' + (label[it.action] || '');
+            box.appendChild(line);
+        });
+        xPrev.appendChild(box);
+
+        if (cnt('write') > 0) {
+            const go = document.createElement('button');
+            go.type = 'button';
+            go.textContent = '✅ Ghi ' + cnt('write') + ' em vào cột đã chọn';
+            go.style = 'width:100%; margin-top:5px; padding:6px; font-size:12px; font-weight:bold; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer;';
+            go.onclick = async () => {
+                go.disabled = true;
+                const r = await xferExecute(plan);
+                curPick = null; refreshXferCol();
+                // Ghi xong không lỗi: tự xóa mức đạt đã lấy của các môn vừa dùng (đúng kỳ vừa ghi) để khỏi nhầm môn khi chép năng lực tiếp theo
+                if (!r.failed) {
+                    const stDone = loadXfer();
+                    (plan.sources || []).forEach(n => {
+                        if (stDone.subjects[n]) {
+                            delete stDone.subjects[n][plan.term];
+                            if (!stDone.subjects[n].GK && !stDone.subjects[n].CK) delete stDone.subjects[n];
+                        }
+                    });
+                    saveXfer(stDone);
+                    refreshXferSaved(); refreshXferSrcs();
+                }
+                xferHighlight(pick.index, false);
+                setStatus('✅ Đã ghi ' + r.written + ' em vào năng lực ' + xComp.value + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ')' + (r.failed ? ', lỗi ' + r.failed + ' ô' : '') + '. ' + (r.failed ? 'Còn lỗi nên chưa xóa mức đạt đã lấy. ' : 'Đã xóa mức đạt đã lấy của ' + (plan.sources || []).join(', ') + '. ') + 'Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.');
+                xPrev.style.display = 'none';
+            };
+            xPrev.appendChild(go);
+        }
+    };
 
     // --- Ghi thủ công (dán kết quả từ Gemini) ---
     document.getElementById('btn-write-manual').onclick = async () => {
@@ -4519,6 +5036,8 @@ if (IS_GEMINI) {
         }, 1500);
         console.log('[AI SMAS] đã nạp trên', location.hostname);
         try { createAIPanel(); } catch (e) { showFatal(e); }
+        checkForUpdate();
+        setInterval(checkForUpdate, 3600 * 1000);
         setInterval(() => { try { createAIPanel(); } catch (e) { showFatal(e); } }, 3000);
     }
 }
