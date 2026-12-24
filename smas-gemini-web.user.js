@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      4.7.0
+// @version      4.9.0
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3768,11 +3768,16 @@ function collectData(category, mode) {
     return dataForAI;
 }
 
-const COMP_MAX_CHARS = 400;          // giới hạn độ dài 1 nhận xét năng lực đặc thù
+const COMP_MAX_CHARS = 250;          // SMAS chỉ cho tối đa 250 kí tự mỗi ô nhận xét
 // Phòng khi Gemini viết quá dài: cắt tại dấu câu gần nhất để không đứt giữa chữ
 function limitComment(text, max) {
     const t = text.normalize('NFC').trim();
     if (t.length <= max) return t;
+    const sentences = t.match(/[^.!?]+[.!?]*/g) || [t];
+    const last = sentences[sentences.length - 1].trim();
+    if (sentences.length > 1 && last.length < max - 60) {      // cắt phần đầu, giữ câu khắc phục ở cuối
+        return limitComment(sentences.slice(0, -1).join('').trim(), max - last.length - 1) + ' ' + last;
+    }
     const head = t.slice(0, max);
     let cut = Math.max(head.lastIndexOf('.'), head.lastIndexOf(';'), head.lastIndexOf(','));
     if (cut < max / 2) cut = head.slice(0, max - 1).lastIndexOf(' ');
@@ -3818,6 +3823,36 @@ function getNldtInfo(name, isLop12) {
     return info[name] || { mon: name, bieuhien: "" };
 }
 
+// Kiến thức đang học của môn tương ứng với năng lực, lấy ngẫu nhiên vài bài trong CURRICULUM để mỗi lần viết có ý mới
+function getNldtKnowledge(name, grade) {
+    const subjects = {
+        "Ngôn ngữ": ["Tiếng Việt"], "Tính toán": ["Toán"],
+        "Khoa học": [Number(grade) <= 3 ? "Tự nhiên và Xã hội" : "Khoa học"],
+        "Công nghệ": ["Công nghệ"], "Tin học": ["Tin học"],
+        "Thẩm mỹ": ["Âm nhạc", "Mĩ thuật"], "Thể chất": ["Giáo dục thể chất"]
+    }[name] || [];
+    const month = new Date().getMonth() + 1;
+    const hk = (month >= 8 || month === 1) ? 0 : 1;      // tháng 8 đến tháng 1: học kì I
+    const out = [];
+    subjects.forEach(s => {
+        const groups = getLessonGroups(s, grade);
+        const term = groups.find(g => g.group === ['Cuối học kì I', 'Cuối học kì II'][hk]);
+        const half = Math.ceil(groups.length / 2);       // môn chia theo chủ đề: nửa đầu là học kì I
+        let items = term ? term.items.slice()
+            : (hk === 0 ? groups.slice(0, half) : groups.slice(half)).reduce((a, g) => a.concat(g.items), []);
+        if (s === "Tiếng Việt") {                        // ưu tiên bài thể hiện kĩ năng, bớt tên bài đọc
+            const skill = items.filter(x => /^(Viết|Luyện|LTVC|Nói)/i.test(x));
+            if (skill.length >= 6) items = skill;
+        }
+        for (let i = items.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [items[i], items[j]] = [items[j], items[i]];
+        }
+        out.push(...items.slice(0, subjects.length > 1 ? 6 : 10));
+    });
+    return out.join('; ');
+}
+
 function buildNldtPrompt(category, dataForAI, note) {
     const isLop12 = category.includes("1,2");
     const grade = document.getElementById('ai-comp-grade').value;
@@ -3831,17 +3866,22 @@ function buildNldtPrompt(category, dataForAI, note) {
     });
     const nldtText = names.map(n => {
         const i = getNldtInfo(n, isLop12);
-        return `         - ${n} (môn: ${i.mon}): ${i.bieuhien}`;
+        const known = getNldtKnowledge(n, grade);
+        return `         - ${n} (môn: ${i.mon})\n           Định hướng: ${i.bieuhien}` + (known ? `\n           Kiến thức đang học: ${known}` : '');
     }).join('\n');
 
     return `Viết đúng ${dataForAI.length} dòng nhận xét về năng lực đặc thù của học sinh lớp ${grade}. Nội dung phải đúng trình độ lớp ${grade}, không nêu yêu cầu cao hơn.
          Mỗi em 1 dòng, bắt đầu bằng "Em ". Câu nhận xét như giáo viên viết thật.
-         Dữ liệu mỗi em gồm mức đạt của từng năng lực. Với MỖI năng lực có ghi mức đạt của em đó, hãy nhận xét đúng biểu hiện của năng lực ấy theo gợi ý bên dưới, theo đúng thứ tự năng lực trong dữ liệu. Không nhận xét năng lực nào không có trong dữ liệu của em đó, không lấy biểu hiện của năng lực này gán sang năng lực khác.
-         Biểu hiện của từng năng lực (chỉ để hiểu em làm được gì, hãy chọn 1-2 biểu hiện phù hợp, không liệt kê hết):
+         Dữ liệu mỗi em gồm mức đạt của từng năng lực. Với MỖI năng lực có ghi mức đạt của em đó, hãy nhận xét đúng biểu hiện của năng lực ấy theo gợi ý bên dưới, theo thứ tự ở mục "Bố cục" bên dưới. Không nhận xét năng lực nào không có trong dữ liệu của em đó, không lấy biểu hiện của năng lực này gán sang năng lực khác.
+         Thông tin từng năng lực:
 ${nldtText}
-         Quy tắc theo từng năng lực: Mức T thì khen. Mức H/Đ thì khen nhẹ và nêu hướng phát huy, không dùng từ giỏi, rất tốt, tốt, xuất sắc, nổi bật. Mức C thì nêu hạn chế cụ thể của năng lực đó và hướng khắc phục.
-         Mỗi em dùng cách diễn đạt khác nhau, tránh lặp lại y hệt. Không nêu tên môn học, tên bài, tên lớp, tên sách; diễn đạt bằng việc làm cụ thể của em. Không bịa chi tiết cụ thể.
-         Mỗi nhận xét nằm trên một dòng duy nhất, gồm 2-4 câu ngắn, không quá ${COMP_MAX_CHARS} ký tự (tính cả dấu cách).
+         Cách viết ý: phần "Định hướng" chỉ là gợi ý về hướng nhận xét, KHÔNG chép lại nguyên câu chữ. Hãy dựa vào "Kiến thức đang học" và hiểu biết của thầy cô về môn học ở lớp ${grade} để tự viết ý MỚI: em vận dụng kiến thức, kĩ năng đó thế nào, đúng với năng lực đang nói. Đổi ý giữa các em, không em nào cũng nói cùng một kĩ năng.
+         Quy tắc theo mức đạt: Mức T thì khen. Mức H/Đ thì khen nhẹ, không dùng từ giỏi, rất tốt, tốt, xuất sắc, nổi bật. Mức C thì không khen.
+         Bố cục (bắt buộc): phần đầu nhận xét các năng lực mức T, H, Đ (giữ thứ tự trong dữ liệu). Câu CUỐI CÙNG luôn là hướng khắc phục hoặc phát huy, không đặt hướng khắc phục ở giữa.
+         - Nếu em có năng lực mức C: câu cuối nêu đúng hạn chế cụ thể của năng lực mức C đó, rồi nêu cách khắc phục chính hạn chế ấy (ví dụ dạng "Em còn ... , cần ... để ..."). Có nhiều năng lực mức C thì gộp hết vào câu cuối này.
+         - Nếu em không có mức C: câu cuối nêu một hướng phát huy cho năng lực mức H/Đ (hoặc mức T nếu tất cả đều T).
+         Mỗi em dùng cách diễn đạt khác nhau, tránh lặp lại y hệt. Không nêu tên môn học, tên bài, tên lớp, tên sách; diễn đạt thành kĩ năng, việc làm cụ thể của em. Không nêu nội dung ngoài chương trình lớp ${grade}, không bịa sự việc, thành tích hay điểm số.
+         Mỗi nhận xét nằm trên một dòng duy nhất, gồm 2 câu ngắn gọn, dài khoảng 180 đến 230 ký tự, TUYỆT ĐỐI không quá ${COMP_MAX_CHARS} ký tự (tính cả dấu cách). Để vừa độ dài, mỗi năng lực chỉ nêu một cụm 3 đến 6 từ, gộp các năng lực cùng mức vào một ý; câu cuối (khắc phục hoặc phát huy) không quá 90 ký tự.
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
          Ghi chú thêm: ${note}.
@@ -3876,6 +3916,7 @@ function buildPrompt(category, dataForAI, note) {
         Quy tắc: Mức T thì khen.
          Mức H/Đ thì khen nhẹ và nêu hướng phát huy.không dùng từ giỏi, rất tốt, tốt, xuất săc, nổi bậc.
          Mức C thì nêu hạn chế, nêu hướng khắc phục.${subjectContext}
+         Độ dài: mỗi nhận xét tối đa ${COMP_MAX_CHARS} ký tự (tính cả dấu cách), viết ngắn gọn, trọn ý.
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
          Ghi chú thêm: ${note}.
@@ -3920,7 +3961,7 @@ async function distributeComments(rawText) {
             const textareas = Array.from(row.querySelectorAll('textarea[id^="comment_"]'));
             const field = (mode === 'GK') ? textareas[0] : textareas[textareas.length - 1];
             if (field) {
-                simulatePaste(field, category.includes("Năng lực đặc thù") ? limitComment(lines[idx], COMP_MAX_CHARS) : lines[idx]);
+                simulatePaste(field, limitComment(lines[idx], COMP_MAX_CHARS));
                 idx++;
                 setStatus(`✅ Ghi: ${idx}/${lines.length}`);
                 await sleep(150);
