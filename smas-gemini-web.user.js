@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      4.6.1
+// @version      4.7.0
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3527,6 +3527,57 @@ const CURRICULUM = {
 };
 
 // ===== Các môn học theo từng lớp - bộ sách "Kết nối tri thức với cuộc sống" =====
+/* ===== Bổ sung lớp 3: Âm nhạc, Mĩ thuật, Giáo dục thể chất (Kết nối tri thức). Thầy/cô sửa tại đây nếu trường xếp bài khác ===== */
+CURRICULUM["Âm nhạc"].lessons["3"] = [
+    { group: "Học kì 1", items: [
+        "Hát: Múa lân", "Đọc nhạc: Bài số 1", "Thường thức âm nhạc: Dàn trống dân tộc",
+        "Hát: Quốc ca Việt Nam", "Nghe nhạc: Ca ngợi Tổ quốc", "Nhạc cụ: Ma-ra-cát",
+        "Hát: Vui đến trường", "Đọc nhạc: Bài số 2", "Nghe nhạc: Đi học",
+        "Hát: Khúc nhạc trên nương xa", "Nhạc cụ: Thể hiện các hình tiết tấu bằng nhạc cụ gõ", "Nghe nhạc: Suối đàn T'rưng", "Thường thức âm nhạc: Những khúc hát ru"
+    ]},
+    { group: "Học kì 2", items: [
+        "Hát: Đón xuân về", "Đọc nhạc: Bài số 3", "Thường thức âm nhạc: Giới thiệu đàn vi-ô-lông", "Nghe nhạc: Mùa xuân ơi",
+        "Hát: Đẹp mãi tuổi thơ", "Nghe nhạc: Ước mơ hồng",
+        "Hát: Con chim non", "Đọc nhạc: Bài số 4", "Nghe nhạc: Van-xơ Pha-vô-rít",
+        "Hát: Hè về vui quá", "Thường thức âm nhạc: Cá heo với âm nhạc"
+    ]}
+];
+CURRICULUM["Mĩ thuật"].lessons["3"] = [
+    { group: "Học kì 1", items: [
+        "Em yêu mĩ thuật", "Hoa văn trên trang phục của một số dân tộc", "Màu sắc em yêu", "Vẻ đẹp của khối",
+        "Một số vật liệu sử dụng trong thực hành, sáng tạo mĩ thuật", "Biết ơn thầy cô"
+    ]},
+    { group: "Học kì 2", items: [
+        "Cảnh vật quanh em", "Chân dung người thân trong gia đình", "Sinh hoạt trong gia đình", "An toàn giao thông"
+    ]}
+];
+CURRICULUM["Giáo dục thể chất"].lessons["3"] = [
+    { group: "Học kì 1", items: [
+        "Biến đổi đội hình từ một hàng dọc thành hai, ba hàng dọc và ngược lại",
+        "Biến đổi đội hình từ một hàng ngang thành hai, ba hàng ngang và ngược lại",
+        "Biến đổi đội hình từ một vòng tròn thành hai vòng tròn và ngược lại",
+        "Động tác đi đều, đứng lại",
+        "Bài thể dục: động tác vươn thở, động tác tay",
+        "Bài thể dục: động tác chân, lườn, bụng",
+        "Bài thể dục: động tác phối hợp, nhảy, điều hòa",
+        "Di chuyển vượt chướng ngại vật trên đường thẳng",
+        "Di chuyển vượt chướng ngại vật trên đường gấp khúc"
+    ]},
+    { group: "Học kì 2", items: [
+        "Di chuyển vượt chướng ngại vật trên địa hình",
+        "Tại chỗ tung - bắt bóng bằng hai tay",
+        "Di chuyển tung - bắt bóng bằng hai tay",
+        "Bóng rổ: bài tập bổ trợ với bóng",
+        "Bóng rổ: dẫn bóng theo hướng thẳng, dẫn bóng đổi hướng",
+        "Bóng rổ: chuyền bóng bằng hai tay trước ngực",
+        "Bóng rổ: phối hợp dẫn bóng - ném rổ bằng hai tay trước ngực",
+        "Bơi: đạp đáy bể nhô đầu kết hợp thở trong nước",
+        "Bơi: khua tay trong nước",
+        "Bơi: đập chân trong nước",
+        "Bơi: đập chân, khua tay di chuyển trong nước"
+    ]}
+];
+
 const SUBJECT_KNTT = "Môn học theo sách KNTT (Lớp 1-5)";
 const SUBJECTS_BY_GRADE = {
     "1": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm"],
@@ -3554,8 +3605,20 @@ function getFocus(subject) {
     return (CURRICULUM[subject] && CURRICULUM[subject].focus) || SUBJECT_FOCUS[subject] || "";
 }
 // Danh sách bài học (nếu có) của một môn ở một lớp
+// Nhóm theo "Tuần N" hoặc "Học kì N" được gom thành 2 phần: tuần 1-18 là học kì I, tuần 19 trở đi là học kì II
 function getLessonGroups(subject, grade) {
-    return (CURRICULUM[subject] && CURRICULUM[subject].lessons && CURRICULUM[subject].lessons[grade]) || [];
+    const groups = (CURRICULUM[subject] && CURRICULUM[subject].lessons && CURRICULUM[subject].lessons[grade]) || [];
+    const terms = [[], []], others = [];
+    groups.forEach(g => {
+        const week = g.group.match(/^Tuần\s*(\d+)/i), term = g.group.match(/^Học k[ìỳ]\s*(\d)/i);
+        if (!week && !term) { others.push(g); return; }
+        const i = week ? (Number(week[1]) <= 18 ? 0 : 1) : (term[1] === '1' ? 0 : 1);
+        g.items.forEach(item => { if (terms[i].indexOf(item) === -1) terms[i].push(item); });
+    });
+    return ['Cuối học kì I', 'Cuối học kì II']
+        .map((name, i) => ({ group: name, items: terms[i] }))
+        .filter(g => g.items.length > 0)
+        .concat(others);
 }
 
 // Logo (nhúng sẵn trong script, không cần file ngoài)
