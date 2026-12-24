@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      4.3.1
+// @version      4.6.1
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -4321,6 +4321,12 @@ function xferColumnWarning(headerText, comp, term) {
     if (term === 'CK' && gk && !ck) issues.push('tiêu đề cột có vẻ là giữa kỳ, trong khi đang chọn cuối kỳ');
     return issues.length ? ('Cột vừa bấm: "' + headerText + '" - ' + issues.join('; ') + '.') : '';
 }
+// Nhận ra năng lực từ tiêu đề cột vừa bấm ('' nếu không chắc)
+function xferDetectComp(headerText) {
+    const h = normName(headerText).replace('tham mi', 'tham my');
+    const hits = XFER_COMPS.filter(c => h.indexOf(normName(c)) >= 0);
+    return hits.length === 1 ? hits[0] : '';
+}
 function xferHighlight(colIdx, on) {
     xferRows().forEach(o => { const c = o.cells[colIdx]; if (c) c.style.outline = on ? '2px solid #28a745' : ''; });
 }
@@ -4341,6 +4347,109 @@ function xferCapture(label) {
     st.subjects[label][mode] = { savedAt: Date.now(), rows: out };
     saveXfer(st);
     return { ok: true, count: out.length, mode: mode };
+}
+
+/* ============================== TỰ MỞ TỪNG MÔN VÀ LẤY MỨC ĐẠT ============================== */
+// Tên thẻ môn trên SMAS (so sau khi đã bỏ dấu và kí tự đặc biệt)
+const XFER_TABS = {
+    "Tiếng Việt": /^tieng viet$/,
+    "Toán": /^toan$/,
+    "Tự nhiên và Xã hội": /^tu nhien (va )?xa hoi$/,
+    "Khoa học": /^khoa hoc$/,
+    "Công nghệ": /^(tin hoc va cong nghe )?(cong nghe|cn)$/,
+    "Tin học": /^(tin hoc va cong nghe )?tin hoc$/,
+    "Mĩ thuật": /^(nghe thuat )?(mi|my) thuat$/,
+    "Giáo dục thể chất": /^(giao duc the chat|gdtc)$/
+};
+// Môn dùng cho năng lực đặc thù theo từng khối
+const XFER_BY_KHOI = {
+    '12': ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Mĩ thuật", "Giáo dục thể chất"],
+    '345': ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Khoa học", "Công nghệ", "Tin học", "Mĩ thuật", "Giáo dục thể chất"]
+};
+// Đoán khối từ tên lớp đang mở trên trang (ví dụ 3D3 -> khối 3,4,5). Không chắc thì trả về ''
+function xferDetectKhoi() {
+    const found = new Set();
+    document.querySelectorAll('a,button,span').forEach(el => {
+        if (el.closest('#ai-smas-container') || el.closest('table') || el.getClientRects().length === 0) return;
+        const m = (el.textContent || '').trim().match(/^([1-5])[A-ZĐ]\d{0,2}$/);
+        if (m) found.add(Number(m[1]) <= 2 ? '12' : '345');
+    });
+    return found.size === 1 ? Array.from(found)[0] : '';
+}
+function xferFindTab(label) {
+    const found = Array.from(document.querySelectorAll('a,button,li,span,div,p')).filter(el => {
+        if (el.closest('#ai-smas-container') || el.closest('table')) return false;
+        const t = el.textContent || '';
+        return t.length < 80 && XFER_TABS[label].test(normName(t)) && el.getClientRects().length > 0;
+    });
+    return found.find(el => !found.some(o => o !== el && el.contains(o))) || null;   // phần tử trong cùng
+}
+function xferSignature() {
+    return xferRows().map(o => Array.from(o.cells).map(c => {
+        const i = c.querySelector('input, textarea');
+        return i ? i.value : (c.textContent || '').trim();
+    }).join('|')).join('\n');
+}
+// Bấm thẻ rồi đợi bảng tải xong. Trả về false nếu không thấy dấu hiệu tải dữ liệu mới.
+async function xferClickAndWait(tab) {
+    const before = xferSignature();
+    let lastChange = 0, lastSig = before, obs = null;
+    try {
+        obs = new PerformanceObserver(list => {
+            if (list.getEntries().some(e => e.initiatorType === 'xmlhttprequest' || e.initiatorType === 'fetch')) lastChange = Date.now();
+        });
+        obs.observe({ entryTypes: ['resource'] });
+    } catch (e) {}
+    tab.click();
+    const start = Date.now();
+    let ok = false;
+    while (Date.now() - start < 20000) {
+        await sleep(250);
+        const sig = xferSignature();
+        if (sig !== lastSig) { lastSig = sig; lastChange = Date.now(); }
+        if (lastChange && Date.now() - lastChange > 1500 && xferRows().length > 0) { ok = true; break; }
+        if (!lastChange && Date.now() - start > 8000) break;
+    }
+    if (obs) obs.disconnect();
+    return ok;
+}
+async function xferCaptureAll(mode, khoi) {
+    const wanted = XFER_BY_KHOI[khoi];
+    const labels = wanted.filter(n => xferFindTab(n));
+    // Lớp 3 học Tự nhiên và Xã hội, lớp 4-5 học Khoa học: chỉ cần thấy một trong hai
+    const science = ["Tự nhiên và Xã hội", "Khoa học"];
+    const missing = wanted.filter(n => !labels.includes(n) && !(science.includes(n) && science.some(x => labels.includes(x))));
+    const res = { done: [], empty: [], failed: [], same: [], labels: labels, missing: missing };
+    if (labels.length === 0) return res;
+    // Xóa mức đạt cũ cùng kỳ để không lẫn dữ liệu của lớp/lần trước
+    const st = loadXfer();
+    Object.keys(st.subjects).forEach(n => {
+        delete st.subjects[n][mode];
+        if (!st.subjects[n].GK && !st.subjects[n].CK) delete st.subjects[n];
+    });
+    saveXfer(st);
+    let prev = '';
+    for (const label of labels) {
+        setStatus('⏳ Đang mở môn ' + label + '...');
+        let tab = xferFindTab(label);
+        let ok = !!tab && await xferClickAndWait(tab);
+        if (!ok) {   // có thể thẻ này đang mở sẵn: chuyển sang thẻ khác rồi quay lại
+            const other = xferFindTab(labels.find(n => n !== label) || label);
+            if (other) await xferClickAndWait(other);
+            tab = xferFindTab(label);
+            ok = !!tab && await xferClickAndWait(tab);
+        }
+        if (!ok) { res.failed.push(label); continue; }
+        const r = xferCapture(label);
+        if (!r.ok) { res.empty.push(label); continue; }
+        res.done.push(label);
+        const now = JSON.stringify(loadXfer().subjects[label][mode].rows);
+        if (now === prev) res.same.push(label);
+        prev = now;
+    }
+    const first = xferFindTab(labels[0]);
+    if (first) first.click();
+    return res;
 }
 
 // Bước 2: lập kế hoạch ghi (chưa ghi gì)
@@ -4524,15 +4633,18 @@ function createAIPanel() {
 
         <details id="ai-xfer" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px; margin-top:4px;">
             <summary style="cursor:pointer; color:#555; font-weight:bold;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
-            <div style="margin:6px 0 3px; color:#555;"><b>Bước 1</b> (ở trang điểm môn học, chọn đúng Giữa kỳ / Cuối kỳ ở trên): chọn môn rồi bấm lấy.</div>
-            <div style="display:flex; gap:4px;">
-                <select id="ai-xfer-subject" style="flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
-                <button type="button" id="ai-xfer-capture" style="padding:4px 8px; font-size:11px; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer;">📥 Lấy mức đạt</button>
+            <div style="margin:6px 0 3px; color:#555;"><b>Bước 1</b> (ở trang Đánh giá môn học, chọn đúng Giữa kỳ / Cuối kỳ ở trên): chọn khối rồi bấm nút lấy tất cả.</div>
+            <div style="margin-top:4px; font-size:11px;">Khối:
+                <select id="ai-xfer-khoi" style="padding:3px; font-size:11px; border:1px solid #ccc; border-radius:4px;">
+                    <option value="12">Lớp 1, 2</option>
+                    <option value="345">Lớp 3, 4, 5</option>
+                </select>
             </div>
+            <button type="button" id="ai-xfer-all" style="width:100%; margin:4px 0; padding:5px; font-size:11px; background:#0d6efd; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">⚡ Tự mở từng môn và lấy tất cả</button>
             <div id="ai-xfer-saved" style="color:#666; margin:3px 0;">Chưa lấy môn nào.</div>
-            <div style="margin:6px 0 3px; color:#555;"><b>Bước 2</b> (ở trang Năng lực đặc thù): chọn năng lực, kỳ, rồi <b>bấm chọn cột đích</b>.</div>
+            <div style="margin:6px 0 3px; color:#555;"><b>Bước 2</b> (ở trang Năng lực đặc thù): <b>bấm chọn cột đích</b>, tiện ích tự nhận năng lực theo tiêu đề cột.</div>
             <div style="display:flex; gap:4px;">
-                <select id="ai-xfer-comp" style="flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
+                <select id="ai-xfer-comp" style="display:none; flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
                 <select id="ai-xfer-term" style="display:none;"><option value="GK">Giữa kỳ</option><option value="CK">Cuối kỳ</option></select>
             </div>
             <div id="ai-xfer-col" style="color:#444; margin:4px 0;"></div>
@@ -4542,6 +4654,7 @@ function createAIPanel() {
             <label style="display:flex; align-items:center; gap:5px; color:#555; margin:3px 0; cursor:pointer;"><input type="checkbox" id="ai-xfer-overwrite" checked> Ghi đè cả ô đã có mức</label>
             <div style="color:#888; margin:2px 0 4px;">Quy đổi: T→T, H→Đ, C→C. Ghép theo <b>tên học sinh</b>.</div>
             <div style="display:flex; gap:4px;">
+                <button type="button" id="ai-xfer-write" style="flex:1; padding:5px; font-size:11px; font-weight:bold; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer;">✅ Ghi luôn</button>
                 <button type="button" id="ai-xfer-preview-btn" style="flex:1; padding:5px; font-size:11px; background:#007bff; color:white; border:none; border-radius:4px; cursor:pointer;">👁 Xem trước</button>
                 <button type="button" id="ai-xfer-clear" style="padding:5px 8px; font-size:11px; background:white; color:#555; border:1px solid #999; border-radius:4px; cursor:pointer;">🗑 Xóa đã lấy</button>
             </div>
@@ -4717,7 +4830,6 @@ function createAIPanel() {
     fillSubjects();
 
     // --- Chép mức đạt môn học -> năng lực đặc thù ---
-    const xSubj = document.getElementById('ai-xfer-subject');
     const xComp = document.getElementById('ai-xfer-comp');
     const xTerm = document.getElementById('ai-xfer-term');
     const xCol = document.getElementById('ai-xfer-col');
@@ -4725,7 +4837,8 @@ function createAIPanel() {
     const xSaved = document.getElementById('ai-xfer-saved');
     const xPrev = document.getElementById('ai-xfer-preview');
     const clearNodeX = el => { while (el.firstChild) el.removeChild(el.firstChild); };
-    XFER_SUBJECTS.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; xSubj.appendChild(o); });
+    const compLabel = () => xComp.value ? 'năng lực ' + xComp.value : 'cột đã chọn';
+    { const o = document.createElement('option'); o.value = ''; o.textContent = '— Cột này là năng lực nào? —'; xComp.appendChild(o); }
     XFER_COMPS.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = 'Năng lực ' + n; xComp.appendChild(o); });
     // Bước 2 không chọn kỳ: kỳ được suy ra từ mức đạt môn học mà thầy/cô tick (mỗi mục ghi rõ giữa kỳ hay cuối kỳ)
     const termOfTicked = () => {
@@ -4774,16 +4887,39 @@ function createAIPanel() {
         });
         syncTerm();
     }
-    xComp.addEventListener('change', () => { curPick = null; xSrcs.textContent = ''; refreshXferCol(); refreshXferSrcs(); });
+    xComp.addEventListener('change', () => { xPrev.style.display = 'none'; xSrcs.textContent = ''; refreshXferSrcs(); });
     xTerm.addEventListener('change', () => { refreshXferCol(); refreshXferSrcs(); });
     document.getElementById('ai-xfer').addEventListener('toggle', () => { refreshXferCol(); refreshXferSaved(); refreshXferSrcs(); });
     refreshXferCol(); refreshXferSaved(); refreshXferSrcs();
 
-    document.getElementById('ai-xfer-capture').onclick = () => {
-        const r = xferCapture(xSubj.value);
-        if (!r.ok) { setStatus('⚠️ ' + r.msg); return; }
-        refreshXferSaved(); refreshXferSrcs();
-        setStatus('✅ Đã lấy mức đạt môn ' + xSubj.value + ' (' + (r.mode === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + '): ' + r.count + ' em.');
+    const xAll = document.getElementById('ai-xfer-all');
+    const xKhoi = document.getElementById('ai-xfer-khoi');
+    xKhoi.value = String(bus.get('lastKhoi', '345')) === '12' ? '12' : '345';
+    xKhoi.onchange = () => bus.set('lastKhoi', xKhoi.value);
+    const syncKhoi = () => { const k = xferDetectKhoi(); if (k) xKhoi.value = k; };
+    document.getElementById('ai-xfer').addEventListener('toggle', syncKhoi);
+    xAll.onclick = async () => {
+        const radio = document.querySelector('input[name="ai-mode"]:checked');
+        if (!radio) return alert('Hãy chọn Giữa kỳ hoặc Cuối kỳ trước.');
+        const kyText = radio.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ';
+        const khoiText = xKhoi.value === '12' ? 'lớp 1, 2' : 'lớp 3, 4, 5';
+        if (!confirm('Tiện ích sẽ lần lượt mở từng môn (khối ' + khoiText + ') và lấy mức đạt ' + kyText + '.\n\nNếu trang có dữ liệu chưa Lưu, hãy bấm Hủy rồi Lưu trước. Trong lúc chạy, thầy/cô không bấm vào trang.')) return;
+        xAll.disabled = true;
+        try {
+            const r = await xferCaptureAll(radio.value, xKhoi.value);
+            refreshXferSaved(); refreshXferSrcs();
+            if (r.labels.length === 0) { setStatus('⚠️ Không thấy thẻ môn học. Hãy mở "Đánh giá môn học & HĐGD".'); return; }
+            // Chỉ dừng lại báo khi có môn KHÔNG MỞ ĐƯỢC; còn lại ghi chú trong bảng và thu vào logo
+            const notes = [];
+            if (r.failed.length) notes.push('Không mở được: ' + r.failed.join(', ') + ' (bấm nút lấy tất cả lần nữa).');
+            if (r.empty.length) notes.push('Chưa có mức đạt: ' + r.empty.join(', ') + '.');
+            if (r.missing.length) notes.push('Không thấy thẻ môn: ' + r.missing.join(', ') + '.');
+            if (r.same.length) notes.push('Nên kiểm tra, mức đạt giống hệt môn trước: ' + r.same.join(', ') + '.');
+            setStatus(notes.length ? '⚠️ ' + notes.join(' ') : 'Sẵn sàng!');
+            if (r.failed.length || r.done.length === 0) { alert(notes.join('\n') || 'Không lấy được môn nào.'); return; }
+            panel.style.display = 'none';      // lấy xong: thu bảng vào logo
+            mini.style.display = 'none';
+        } finally { xAll.disabled = false; }
     };
     document.getElementById('ai-xfer-clear').onclick = () => {
         saveXfer({ subjects: {} });
@@ -4793,20 +4929,24 @@ function createAIPanel() {
     };
     document.getElementById('ai-xfer-pick').onclick = async () => {
         panel.style.display = 'none';          // thu bảng vào logo để không che cột cần bấm
-        setStatus('🎯 Bấm vào 1 ô trong đúng cột mức đạt của năng lực ' + xComp.value + '. Nhấn Esc để hủy.');
+        mini.style.display = 'none';
         const p = await xferPickColumn();
         panel.style.display = 'block';         // chọn xong (hoặc hủy) thì hiện lại bảng
         mini.style.display = 'none';
-        if (!p) { setStatus('Đã hủy chọn cột.'); return; }
+        if (!p) return;
         const hasInput = xferRows().some(o => o.cells[p.index] && o.cells[p.index].querySelector('input'));
-        if (!hasInput) { setStatus('Sẵn sàng!'); return alert('Ô vừa bấm không thuộc cột có ô nhập mức đạt. Thầy/cô bấm chọn lại, bấm vào một ô mức đạt của năng lực ' + xComp.value + '.'); }
-        const warn = xferColumnWarning(p.text, xComp.value, termOfTicked());
-        if (warn && !confirm(warn + '\n\nThầy/cô có chắc vẫn muốn ghi vào cột này?')) { setStatus('Đã hủy chọn cột. Hãy bấm chọn lại đúng cột.'); return; }
+        if (!hasInput) { setStatus('Sẵn sàng!'); return alert('Ô vừa bấm không thuộc cột có ô nhập mức đạt. Thầy/cô bấm chọn lại, bấm vào một ô mức đạt của năng lực cần ghi.'); }
+        // Tự nhận năng lực theo cột rồi tick môn tương ứng; không nhận ra thì mới hiện ô chọn
+        xComp.value = xferDetectComp(p.text);
+        xComp.style.display = xComp.value ? 'none' : 'block';
+        xPrev.style.display = 'none';
+        xSrcs.textContent = '';
+        refreshXferSrcs();
         curPick = p;
         refreshXferCol();
         xferHighlight(p.index, true);
         setTimeout(() => xferHighlight(p.index, false), 4000);
-        setStatus('✅ Đã chọn cột thứ ' + (p.index + 1) + (p.text ? ' (' + p.text + ')' : '') + ' cho năng lực ' + xComp.value + '. Cột được viền xanh 4 giây để thầy/cô kiểm tra.');
+        setStatus('Sẵn sàng!');
     };
     document.getElementById('ai-xfer-dump').onclick = async () => {
         const txt = xferDump();
@@ -4816,12 +4956,19 @@ function createAIPanel() {
         setStatus(ok ? '📋 Đã sao chép cấu trúc bảng. Dán gửi cho tác giả.' : '📋 Hãy Ctrl+C nội dung trong ô rồi gửi cho tác giả.');
     };
 
+    // Ghi ngay không cần xem trước. Nếu cột có dấu hiệu sai thì dừng ở bảng xem trước để thầy/cô kiểm tra
+    document.getElementById('ai-xfer-write').onclick = () => {
+        document.getElementById('ai-xfer-preview-btn').click();
+        const pick = loadPick();
+        const go = xPrev.querySelector('.ai-xfer-go');
+        if (go && pick && !xferColumnWarning(pick.text, xComp.value, xTerm.value)) go.click();
+    };
     document.getElementById('ai-xfer-preview-btn').onclick = () => {
         clearNodeX(xPrev);
         xPrev.style.display = 'block';
         const showErr = m => { const e = document.createElement('div'); e.style = 'color:#b00020;'; e.textContent = '⚠️ ' + m; xPrev.appendChild(e); };
         const pick = loadPick();
-        if (!pick) { showErr('Chưa chọn cột đích. Bấm nút "🎯 Chọn cột đích" rồi bấm vào 1 ô trong đúng cột mức đạt của năng lực ' + xComp.value + '.'); return; }
+        if (!pick) { showErr('Chưa chọn cột đích. Bấm nút "🎯 Chọn cột đích" rồi bấm vào 1 ô trong đúng cột mức đạt.'); return; }
         const ticked = Array.from(xSrcs.querySelectorAll('input:checked'));
         if (ticked.length === 0) { showErr('Hãy tick ít nhất một môn ở mục "Lấy từ môn".'); return; }
         const termsTicked = Array.from(new Set(ticked.map(i => i.dataset.term)));
@@ -4843,7 +4990,7 @@ function createAIPanel() {
         if (cw) { const w = document.createElement('div'); w.style = 'color:#b00020; margin-bottom:3px;'; w.textContent = '⚠️ ' + cw + ' Nếu sai, bấm "Chọn cột đích" để chọn lại.'; xPrev.appendChild(w); }
         const sum = document.createElement('div');
         sum.style = 'margin-bottom:4px; color:#222;';
-        sum.textContent = 'Năng lực ' + xComp.value + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ') ← ' + plan.sources.join(' + ') + '. Sẽ ghi: ' + cnt('write') + ' em | giữ nguyên (đã có mức): ' + cnt('keep') + ' | trùng sẵn: ' + cnt('same') + ' | không khớp tên: ' + cnt('nomatch') + (cnt('noinput') ? ' | không có ô nhập: ' + cnt('noinput') : '');
+        sum.textContent = (xComp.value ? 'Năng lực ' + xComp.value : 'Cột đã chọn') + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ') ← ' + plan.sources.join(' + ') + '. Sẽ ghi: ' + cnt('write') + ' em | giữ nguyên (đã có mức): ' + cnt('keep') + ' | trùng sẵn: ' + cnt('same') + ' | không khớp tên: ' + cnt('nomatch') + (cnt('noinput') ? ' | không có ô nhập: ' + cnt('noinput') : '');
         xPrev.appendChild(sum);
 
         const box = document.createElement('div');
@@ -4861,6 +5008,7 @@ function createAIPanel() {
         if (cnt('write') > 0) {
             const go = document.createElement('button');
             go.type = 'button';
+            go.className = 'ai-xfer-go';
             go.textContent = '✅ Ghi ' + cnt('write') + ' em vào cột đã chọn';
             go.style = 'width:100%; margin-top:5px; padding:6px; font-size:12px; font-weight:bold; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer;';
             go.onclick = async () => {
@@ -4880,7 +5028,7 @@ function createAIPanel() {
                     refreshXferSaved(); refreshXferSrcs();
                 }
                 xferHighlight(pick.index, false);
-                setStatus('✅ Đã ghi ' + r.written + ' em vào năng lực ' + xComp.value + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ')' + (r.failed ? ', lỗi ' + r.failed + ' ô' : '') + '. ' + (r.failed ? 'Còn lỗi nên chưa xóa mức đạt đã lấy. ' : 'Đã xóa mức đạt đã lấy của ' + (plan.sources || []).join(', ') + '. ') + 'Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.');
+                setStatus('✅ Đã ghi ' + r.written + ' em vào ' + compLabel() + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ')' + (r.failed ? ', lỗi ' + r.failed + ' ô' : '') + '. ' + (cnt('nomatch') ? 'Không khớp tên ' + cnt('nomatch') + ' em, cần nhập tay. ' : '') + (r.failed ? 'Còn lỗi nên chưa xóa mức đạt đã lấy. ' : 'Đã xóa mức đạt đã lấy của ' + (plan.sources || []).join(', ') + '. ') + 'Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.');
                 xPrev.style.display = 'none';
             };
             xPrev.appendChild(go);
