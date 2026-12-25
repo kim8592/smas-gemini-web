@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.0.0
+// @version      5.0.1
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3812,8 +3812,8 @@ function getNldtInfo(name, isLop12) {
             bieuhien: "sử dụng máy tính, chuột, bàn phím đúng cách; thao tác với phần mềm (soạn thảo, trình chiếu, vẽ, lập trình trực quan); tìm kiếm, lưu trữ thông tin; an toàn khi dùng Internet"
         },
         "Thẩm mỹ": {
-            mon: "Âm nhạc, Mĩ thuật",
-            bieuhien: "âm nhạc: hát đúng giai điệu, giữ nhịp, sử dụng nhạc cụ, nghe và cảm nhận âm nhạc, tự tin biểu diễn; mĩ thuật: quan sát và cảm nhận cái đẹp, tạo hình, phối màu, bố cục, sáng tạo và hoàn thành sản phẩm"
+            mon: "Mĩ thuật",
+            bieuhien: "quan sát và cảm nhận cái đẹp, tạo hình, phối màu, bố cục, sáng tạo và hoàn thành sản phẩm"
         },
         "Thể chất": {
             mon: "Giáo dục thể chất",
@@ -3829,7 +3829,7 @@ function getNldtKnowledge(name, grade) {
         "Ngôn ngữ": ["Tiếng Việt"], "Tính toán": ["Toán"],
         "Khoa học": [Number(grade) <= 3 ? "Tự nhiên và Xã hội" : "Khoa học"],
         "Công nghệ": ["Công nghệ"], "Tin học": ["Tin học"],
-        "Thẩm mỹ": ["Âm nhạc", "Mĩ thuật"], "Thể chất": ["Giáo dục thể chất"]
+        "Thẩm mỹ": ["Mĩ thuật"], "Thể chất": ["Giáo dục thể chất"]
     }[name] || [];
     const month = new Date().getMonth() + 1;
     const hk = (month >= 8 || month === 1) ? 0 : 1;      // tháng 8 đến tháng 1: học kì I
