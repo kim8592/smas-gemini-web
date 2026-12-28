@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.0.1
+// @version      5.0.2
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -18,6 +18,8 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // ==/UserScript==
 
 (function () {
@@ -4298,6 +4300,17 @@ function showUpdateBanner(newVer, tries) {
     const panel = document.getElementById('ai-smas-panel');
     c.insertBefore(b, panel && panel.parentNode === c ? panel : null);
 }
+// Tải qua Tampermonkey để trang VTSMAS không chặn được; không có thì mới dùng fetch
+function fetchText(url) {
+    if (typeof GM_xmlhttpRequest !== 'function') {
+        return fetch(url, { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
+    }
+    return new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url: url, timeout: 20000,
+        onload: r => resolve(r.status === 200 ? r.responseText : ''),
+        onerror: reject, ontimeout: reject
+    }));
+}
 async function checkForUpdate() {
     if (IS_GEMINI) return;
     const known = String(bus.get('latestVersion', ''));       // bản mới đã thấy lần trước: hiện lại sau khi F5
@@ -4306,14 +4319,12 @@ async function checkForUpdate() {
     if (Date.now() - last < 6 * 3600 * 1000) return;          // tối đa 6 giờ kiểm tra một lần
     bus.set('lastUpdateCheck', Date.now());
     try {
-        const res = await fetch(UPDATE_RAW_URL + '?t=' + Date.now(), { cache: 'no-store' });
-        if (!res.ok) return;
-        const text = await res.text();
+        const text = await fetchText(UPDATE_RAW_URL + '?t=' + Date.now());
         const m = text.match(/\/\/\s*@version\s+([0-9][0-9.]*)/);
         if (!m) return;
         bus.set('latestVersion', m[1]);
         if (cmpVersion(m[1], currentVersion()) > 0) showUpdateBanner(m[1], 0);
-    } catch (e) { /* trang chặn kết nối hoặc mất mạng: bỏ qua, không báo lỗi */ }
+    } catch (e) { bus.set('lastUpdateCheck', 0); /* mất mạng: bỏ qua, lần sau kiểm tra lại */ }
 }
 
 /* ============================== CHÉP MỨC ĐẠT: MÔN HỌC -> NĂNG LỰC ĐẶC THÙ ============================== */
