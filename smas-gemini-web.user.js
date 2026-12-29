@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.1.2
+// @version      5.3.2
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -19,6 +19,8 @@
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
+// @grant        window.close
 // @connect      raw.githubusercontent.com
 // ==/UserScript==
 
@@ -3630,12 +3632,9 @@ function isSubjectWithGrade(category) {
     return category === SUBJECT_KNTT;
 }
 
-// Các bài đã tick + các bài/chủ đề thầy cô tự nhập (mỗi dòng một mục)
+// Các bài đã tick
 function getSelectedLessons() {
-    const ticked = Array.from(document.querySelectorAll('#ai-lessons input.ai-lesson:checked')).map(c => c.value);
-    const extraEl = document.getElementById('ai-lessons-extra');
-    const typed = extraEl ? extraEl.value.split('\n').map(x => x.trim()).filter(x => x.length > 0) : [];
-    return ticked.concat(typed);
+    return Array.from(document.querySelectorAll('#ai-lessons input.ai-lesson:checked')).map(c => c.value);
 }
 
 
@@ -3665,7 +3664,7 @@ function showFatal(e) {
         if (document.getElementById('ai-smas-fatal')) return;
         const d = document.createElement('div');
         d.id = 'ai-smas-fatal';
-        d.style = 'position:fixed; top:60px; right:15px; z-index:9999999; background:#dc3545; color:#fff; padding:6px 10px; border-radius:6px; font:12px Arial; max-width:260px;';
+        d.style = 'position:fixed; top:60px; right:15px; z-index:2147483647; background:#dc3545; color:#fff; padding:6px 10px; border-radius:6px; font:12px Arial; max-width:260px;';
         d.textContent = 'AI SMAS lỗi: ' + ((e && e.message) || e);
         document.body.appendChild(d);
     } catch (_) {}
@@ -3684,7 +3683,7 @@ function setStatus(msg) {
             mini.innerText = msg;
             mini.style.display = 'block';
             clearTimeout(miniTimer);
-            if (msg.indexOf('HOÀN THÀNH') !== -1) miniTimer = setTimeout(() => { mini.style.display = 'none'; }, 10000);
+            if (msg.indexOf('HOÀN THÀNH') !== -1 || msg.indexOf('✅ Đã ghi') === 0) miniTimer = setTimeout(() => { mini.style.display = 'none'; }, 3000);
         } else {
             mini.style.display = 'none';
         }
@@ -3772,8 +3771,21 @@ function collectData(category, mode) {
 
 const COMP_MAX_CHARS = 250;          // SMAS chỉ cho tối đa 250 kí tự mỗi ô nhận xét
 // Phòng khi Gemini viết quá dài: cắt tại dấu câu gần nhất để không đứt giữa chữ
+// Bỏ dấu chấm phẩy (đổi thành dấu phẩy), không cách trước dấu câu, cách đúng 1 khoảng sau dấu câu
+function cleanPunct(text) {
+    return text.replace(/\s*[;；]\s*/g, ', ')
+        .replace(/\s+([,.!?:])/g, '$1')
+        .replace(/([,.!?:])(?=\p{L})/gu, '$1 ')
+        .replace(/v\. v\./g, 'v.v.')
+        .replace(/,(\s*,)+/g, ',')
+        .replace(/,\s*(?=[.!?])/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .replace(/[,:]$/, '.');
+}
+
 function limitComment(text, max) {
-    const t = text.normalize('NFC').trim();
+    const t = cleanPunct(text.normalize('NFC'));
     if (t.length <= max) return t;
     const sentences = t.match(/[^.!?]+[.!?]*/g) || [t];
     const last = sentences[sentences.length - 1].trim();
@@ -3887,6 +3899,7 @@ ${nldtText}
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
          Ghi chú thêm: ${note}.
+         Dấu câu: TUYỆT ĐỐI không dùng dấu chấm phẩy (;). Trước dấu câu không có khoảng trắng, sau dấu câu cách đúng một khoảng.
          Yêu cầu: Không đánh số, chỉ trả về nội dung nhận xét.`;
 }
 
@@ -3922,6 +3935,7 @@ function buildPrompt(category, dataForAI, note) {
          Dữ liệu mức đạt từng em:
          ${dataForAI.join('\n')}
          Ghi chú thêm: ${note}.
+         Dấu câu: TUYỆT ĐỐI không dùng dấu chấm phẩy (;). Trước dấu câu không có khoảng trắng, sau dấu câu cách đúng một khoảng.
          Yêu cầu: Không nhắc tên lớp, tên bài học, tên sách. Không đánh số, chỉ trả về nội dung nhận xét.`;
 }
 
@@ -3976,7 +3990,13 @@ async function distributeComments(rawText) {
 /* ============================== PHÍA TRANG GEMINI ============================== */
 function runGeminiSide() {
     // Cửa sổ Gemini do script mở (an toàn: không đụng tới các tab Gemini khác của thầy/cô)
-    const IS_MY_WINDOW = (window.name === 'GeminiWindow') || !!window.opener;
+    // Tab nền do script mở được đánh dấu bằng #ai-smas (nhớ lại trong tab phòng khi Gemini đổi địa chỉ)
+    let myTab = location.hash.indexOf('ai-smas') !== -1;
+    try {
+        if (myTab) sessionStorage.setItem('aiSmasTab', '1');
+        else myTab = sessionStorage.getItem('aiSmasTab') === '1';
+    } catch (e) {}
+    const IS_MY_WINDOW = myTab || (window.name === 'GeminiWindow') || !!window.opener;
     // Trang này được nạp lúc nào. Cửa sổ do script mở cho một lần chạy luôn được nạp SAU khi bấm "BẮT ĐẦU GHI"
     // (mã lần chạy chính là thời điểm bấm). Các tab Gemini cũ của thầy/cô nạp trước đó nên không bị đụng tới.
     const PAGE_LOADED_AT = Date.now();
@@ -4743,11 +4763,11 @@ function createAIPanel() {
     if (document.getElementById('ai-smas-container')) return;
     const container = document.createElement('div');
     container.id = 'ai-smas-container';
-    container.style = 'position:fixed; top:10px; right:15px; z-index:9999999; font-family:Arial;';
+    container.style = 'position:fixed; top:10px; right:15px; z-index:2147483647; font-family:Arial;';
 
     const panel = document.createElement('div');
     panel.id = 'ai-smas-panel';
-    panel.style = 'background:white; border:2px solid #28a745; padding:10px; border-radius:10px; width:300px; box-sizing:border-box; max-height:calc(100vh - 75px); overflow-y:auto; box-shadow:0 0 20px rgba(0,0,0,0.5); color:black; display:none; clear:both;';
+    panel.style = 'background:white; border-style:solid; border-width:2px 7px; border-color:#0858d8 #0d7fe8 #0858d8 #0858d8; padding:10px; border-radius:10px; width:310px; box-sizing:border-box; max-height:calc(100vh - 75px); overflow-y:auto; box-shadow:0 0 20px rgba(0,0,0,0.5); color:black; display:none; clear:both;';
 
     const toggleBtn = document.createElement('button');
     toggleBtn.title = 'SMAS Tự Động';
@@ -4768,13 +4788,12 @@ function createAIPanel() {
     // Khung trạng thái nhỏ dưới logo (hiện khi bảng đang thu gọn)
     const mini = document.createElement('div');
     mini.id = 'ai-mini';
-    mini.style = 'display:none; clear:both; float:right; margin-top:5px; max-width:230px; background:white; color:#222; border:1px solid #28a745; border-radius:6px; padding:4px 8px; font-size:11px; box-shadow:0 2px 8px rgba(0,0,0,0.3);';
+    mini.style = 'display:none; clear:both; float:right; margin-top:5px; max-width:230px; background:white; color:#222; border:1px solid #0858d8; border-radius:6px; padding:4px 8px; font-size:11px; box-shadow:0 2px 8px rgba(0,0,0,0.3);';
 
     const panelHTML = `
-        <h3 style="margin:0 0 6px 0; color:#28a745; text-align:center; font-size:14px;"><img id="ai-logo-head" style="display:none; height:22px; width:22px; vertical-align:middle; margin-right:6px; border-radius:5px;">SMAS TỰ ĐỘNG</h3>
+        <h3 style="position:sticky; top:-10px; z-index:5; display:flex; align-items:center; justify-content:center; box-sizing:border-box; height:34px; margin:-10px -10px 6px; background:linear-gradient(90deg,#0858d8,#0d7fe8); color:white; font-size:14px; border-radius:0;"><img id="ai-logo-head" style="display:none; height:22px; width:22px; vertical-align:middle; margin-right:6px; border-radius:5px;">SMAS TỰ ĐỘNG</h3>
 
         <select id="ai-category" style="width:100%; padding:6px; border-radius:5px; border:1px solid #ccc; font-size:13px; cursor:pointer; font-weight:bold; color:#333;">
-            <option value="Môn học">Môn học</option>
             <option value="${SUBJECT_KNTT}">${SUBJECT_KNTT}</option>
             <option value="Phẩm chất">Phẩm chất</option>
             <option value="Năng lực chung">Năng lực chung</option>
@@ -4803,7 +4822,6 @@ function createAIPanel() {
                 <button type="button" id="ai-lesson-none" style="flex:1; padding:4px; font-size:11px; border:1px solid #999; background:white; color:#555; border-radius:4px; cursor:pointer;">✖ Bỏ chọn</button>
             </div>
             <div id="ai-lessons" style="max-height:100px; overflow-y:auto; background:white; border:1px solid #ddd; border-radius:4px; padding:4px; font-size:12px;"></div>
-            <textarea id="ai-lessons-extra" style="width:100%; height:34px; margin-top:5px; font-size:11px; box-sizing:border-box; padding:4px;" placeholder="Nhập thêm bài hoặc chủ đề đã học (mỗi dòng một mục)..."></textarea>
             <div id="ai-lesson-count" style="font-size:11px; color:#666; margin-top:3px;">Chưa chọn bài (nhận xét chung).</div>
         </div>
 
@@ -4816,7 +4834,7 @@ function createAIPanel() {
         <p id="ai-stt" style="font-size:11px; margin:5px 0; text-align:center; color:blue;">Sẵn sàng!</p>
 
         <details id="ai-xfer" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px; margin-top:4px;">
-            <summary style="cursor:pointer; color:#555; font-weight:bold;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
+            <summary style="cursor:pointer; color:white; background:#146c2e; font-weight:bold; padding:8px 6px; border-radius:5px; margin-bottom:4px;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
             <div style="margin:6px 0 3px; color:#555;"><b>Bước 1</b> (ở trang Đánh giá môn học, chọn đúng Giữa kỳ / Cuối kỳ ở trên): chọn khối rồi bấm nút lấy tất cả.</div>
             <div style="margin-top:4px; font-size:11px;">Khối:
                 <select id="ai-xfer-khoi" style="padding:3px; font-size:11px; border:1px solid #ccc; border-radius:4px;">
@@ -4853,6 +4871,9 @@ function createAIPanel() {
                 <input type="checkbox" id="ai-auto-send" checked> Tự động dán &amp; gửi sang Gemini
             </label>
             <label style="display:flex; align-items:center; gap:6px; color:#555; margin:4px 0; cursor:pointer;">
+                <input type="checkbox" id="ai-hide-gemini" checked> Ẩn Gemini (chạy ở tab nền)
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; color:#555; margin:4px 0; cursor:pointer;">
                 <input type="checkbox" id="ai-auto-close" checked> Tự đóng cửa sổ Gemini khi xong
             </label>
             <label style="display:flex; align-items:center; gap:6px; color:#555; margin:4px 0; cursor:pointer;">
@@ -4867,21 +4888,48 @@ function createAIPanel() {
             <button id="btn-write-manual" type="button" style="width:100%; padding:6px; margin-top:3px; background:#007bff; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold; font-size:12px;">✍️ GHI VÀO SMAS</button>
         </details>
 
-        <hr style="border:0; border-top:1px solid #eee; margin:6px 0;">
-        <div style="display:flex; justify-content:space-between; font-size:12px; color:#333; font-weight:bold; padding:0 5px;">
-            <span>Trần Trọng Kim</span>
-            <span>096 45678 06</span>
+        <div id="ai-footer" style="position:sticky; bottom:-10px; z-index:5; background:linear-gradient(90deg,#0858d8,#0d7fe8); margin:4px -10px -10px; padding:4px 10px; font-size:10px; line-height:13px; font-weight:bold; color:white; border-radius:0;">
+            <div style="text-align:center; color:white;">Trường Tiểu học Khánh Bình</div>
+            <div id="ai-footer-row" style="display:flex; justify-content:space-between; align-items:center;">
+                <span>Trần Trọng Kim</span>
+                <span>096 45678 06</span>
+            </div>
         </div>
     `;
 
+    // Hiệu ứng khi đưa chuột vào nút, ô chọn
+    const fx = document.createElement('style');
+    fx.textContent = `
+        #ai-smas-container button, #ai-smas-container select, #ai-smas-container summary, #ai-smas-container label {
+            transition: transform .15s, box-shadow .15s, filter .15s, background-color .15s;
+        }
+        #ai-smas-container button:not(:disabled):hover {
+            transform: translateY(-2px); filter: brightness(1.1) saturate(1.15);
+            box-shadow: 0 4px 10px rgba(8,88,216,.4) !important;
+        }
+        #ai-smas-container button:not(:disabled):active {
+            transform: translateY(0) scale(.97); box-shadow: 0 1px 3px rgba(0,0,0,.3) !important;
+        }
+        #ai-smas-container select:hover, #ai-smas-container textarea:hover {
+            box-shadow: 0 0 0 2px rgba(8,88,216,.45);
+        }
+        #ai-smas-container summary:hover { filter: brightness(1.2); box-shadow: 0 3px 8px rgba(0,0,0,.25); }
+        #ai-smas-container label:hover { background-color: #e3efff; border-radius: 4px; }
+        #ai-smas-container input[type="radio"], #ai-smas-container input[type="checkbox"] { cursor: pointer; }
+    `;
+    container.appendChild(fx);
     container.appendChild(toggleBtn);
+    mini.title = 'Bấm để ẩn thông báo';
+    mini.onclick = () => { mini.style.display = 'none'; };
     container.appendChild(mini);
     document.body.appendChild(container);   // hiện logo trước
     setHTML(panel, panelHTML);
     const verEl = document.createElement('div');
-    verEl.style = 'text-align:center; font-size:10px; color:#999; margin-top:4px;';
-    verEl.textContent = 'Phiên bản ' + currentVersion();
-    panel.appendChild(verEl);
+    verEl.style = 'font-size:9px; color:#dbeafe; font-weight:normal;';
+    verEl.textContent = 'bản ' + currentVersion();
+    const footRow = panel.querySelector('#ai-footer-row');
+    if (footRow) footRow.insertBefore(verEl, footRow.lastElementChild);
+    else panel.appendChild(verEl);
     container.appendChild(panel);
 
     const headLogo = document.getElementById('ai-logo-head');
@@ -4897,7 +4945,6 @@ function createAIPanel() {
     const gradeEl = document.getElementById('ai-grade');
     const subjectEl = document.getElementById('ai-subject');
     const lessonsEl = document.getElementById('ai-lessons');
-    const extraEl = document.getElementById('ai-lessons-extra');
     const subjectBox = document.getElementById('ai-subject-box');
     const countEl = document.getElementById('ai-lesson-count');
     const btnAll = document.getElementById('ai-lesson-all');
@@ -4919,7 +4966,7 @@ function createAIPanel() {
         if (!has) {
             const note = document.createElement('div');
             note.style = 'color:#888; font-size:11px; padding:2px;';
-            note.textContent = 'Môn này chưa có danh sách bài. Thầy/cô nhập các bài hoặc chủ đề đã học vào ô bên dưới (nếu cần).';
+            note.textContent = 'Môn này chưa có danh sách bài, tiện ích sẽ nhận xét chung.';
             lessonsEl.appendChild(note);
         }
 
@@ -5002,9 +5049,8 @@ function createAIPanel() {
         subjectBox.style.display = on ? 'block' : 'none';
         if (on && subjectEl.options.length === 0) fillSubjects();
     };
-    gradeEl.onchange = () => { bus.set('lastGrade', gradeEl.value); extraEl.value = ''; fillSubjects(); };
-    subjectEl.onchange = () => { bus.set('lastSubject', subjectEl.value); extraEl.value = ''; fillLessons(); };
-    extraEl.oninput = updateCount;
+    gradeEl.onchange = () => { bus.set('lastGrade', gradeEl.value); fillSubjects(); };
+    subjectEl.onchange = () => { bus.set('lastSubject', subjectEl.value); fillLessons(); };
     btnAll.onclick = () => setAllLessons(true);
     btnNone.onclick = () => setAllLessons(false);
 
@@ -5012,6 +5058,7 @@ function createAIPanel() {
     const savedGrade = bus.get('lastGrade', '3');
     if (['1', '2', '3', '4', '5'].includes(String(savedGrade))) gradeEl.value = String(savedGrade);
     fillSubjects();
+    categoryEl.onchange(); // hiện ô chọn lớp/môn theo mục mặc định
 
     // --- Chép mức đạt môn học -> năng lực đặc thù ---
     const xComp = document.getElementById('ai-xfer-comp');
@@ -5082,6 +5129,12 @@ function createAIPanel() {
     xKhoi.onchange = () => bus.set('lastKhoi', xKhoi.value);
     const syncKhoi = () => { const k = xferDetectKhoi(); if (k) xKhoi.value = k; };
     document.getElementById('ai-xfer').addEventListener('toggle', syncKhoi);
+    // Mở mục "Chép mức đạt môn học" thì tự cuộn bảng cho mục này lên trên cùng, khỏi phải kéo tay
+    document.getElementById('ai-xfer').addEventListener('toggle', e => {
+        const d = e.target;
+        if (!d.open) return;
+        setTimeout(() => { panel.scrollTop += d.getBoundingClientRect().top - panel.getBoundingClientRect().top - 40; }, 0);
+    });
     xAll.onclick = async () => {
         const radio = document.querySelector('input[name="ai-mode"]:checked');
         if (!radio) return alert('Hãy chọn Giữa kỳ hoặc Cuối kỳ trước.');
@@ -5120,9 +5173,8 @@ function createAIPanel() {
         if (!p) return;
         const hasInput = xferRows().some(o => o.cells[p.index] && o.cells[p.index].querySelector('input'));
         if (!hasInput) { setStatus('Sẵn sàng!'); return alert('Ô vừa bấm không thuộc cột có ô nhập mức đạt. Thầy/cô bấm chọn lại, bấm vào một ô mức đạt của năng lực cần ghi.'); }
-        // Tự nhận năng lực theo cột rồi tick môn tương ứng; không nhận ra thì mới hiện ô chọn
+        // Tự nhận năng lực theo cột rồi tick môn tương ứng (ô chọn năng lực luôn ẩn)
         xComp.value = xferDetectComp(p.text);
-        xComp.style.display = xComp.value ? 'none' : 'block';
         xPrev.style.display = 'none';
         xSrcs.textContent = '';
         refreshXferSrcs();
@@ -5157,7 +5209,7 @@ function createAIPanel() {
                 (r.nomatch.size ? ' ⚠️ Không khớp tên ' + r.nomatch.size + ' em, cần nhập tay.' : '') +
                 (r.failed ? ' ⚠️ Lỗi ' + r.failed + ' ô.' : '') + ' Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.';
             show(msg, all.skipped.length || r.failed || r.nomatch.size ? '#b35c00' : '#1e7e34');
-            setStatus('Sẵn sàng!');
+            autoCollapse(msg);
         } finally { btn.disabled = false; }
     };
     document.getElementById('ai-xfer-preview-btn').onclick = () => {
@@ -5225,12 +5277,16 @@ function createAIPanel() {
                     refreshXferSaved(); refreshXferSrcs();
                 }
                 xferHighlight(pick.index, false);
-                setStatus('✅ Đã ghi ' + r.written + ' em vào ' + compLabel() + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ')' + (r.failed ? ', lỗi ' + r.failed + ' ô' : '') + '. ' + (cnt('nomatch') ? 'Không khớp tên ' + cnt('nomatch') + ' em, cần nhập tay. ' : '') + (r.failed ? 'Còn lỗi nên chưa xóa mức đạt đã lấy. ' : 'Đã xóa mức đạt đã lấy của ' + (plan.sources || []).join(', ') + '. ') + 'Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.');
+                autoCollapse('✅ Đã ghi ' + r.written + ' em vào ' + compLabel() + ' (' + (xTerm.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + ')' + (r.failed ? ', lỗi ' + r.failed + ' ô' : '') + '. ' + (cnt('nomatch') ? 'Không khớp tên ' + cnt('nomatch') + ' em, cần nhập tay. ' : '') + (r.failed ? 'Còn lỗi nên chưa xóa mức đạt đã lấy. ' : 'Đã xóa mức đạt đã lấy của ' + (plan.sources || []).join(', ') + '. ') + 'Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.');
                 xPrev.style.display = 'none';
             };
             xPrev.appendChild(go);
         }
     };
+
+    const hideBox = document.getElementById('ai-hide-gemini');
+    hideBox.checked = bus.get('hideGemini', '1') !== '0';
+    hideBox.onchange = () => bus.set('hideGemini', hideBox.checked ? '1' : '0');
 
     // --- Ghi thủ công (dán kết quả từ Gemini) ---
     document.getElementById('btn-write-manual').onclick = async () => {
@@ -5272,7 +5328,17 @@ function createAIPanel() {
         bus.set('cleanupDone', '');
         cleanupPending = null;
 
-        geminiWin = window.open("https://gemini.google.com/app", "GeminiWindow", "width=255,height=490,left=0,top=158");
+        // Ẩn Gemini: mở ở tab nền, màn hình vẫn ở trang SMAS. Khi phải dán tay thì mở cửa sổ như cũ.
+        const hidden = auto && document.getElementById('ai-hide-gemini').checked && typeof GM_openInTab === 'function';
+        if (hidden) {
+            geminiWin = GM_openInTab("https://gemini.google.com/app#ai-smas", { active: false, insert: true, setParent: true });
+            const run = currentRun;
+            setTimeout(() => {
+                if (currentRun === run && !run.done) setStatus('⏳ Chờ hơi lâu: bấm sang tab Gemini xem (đã đăng nhập chưa) rồi quay lại.');
+            }, 60000);
+        } else {
+            geminiWin = window.open("https://gemini.google.com/app", "GeminiWindow", "width=255,height=490,left=0,top=158");
+        }
 
         if (auto) {
             setStatus('⏳ Đang gửi sang Gemini...');
@@ -5296,6 +5362,24 @@ let cleanupPending = null;
 function collapsePanel() {
     const p = document.getElementById('ai-smas-panel');
     if (p) p.style.display = 'none';
+}
+
+// Xong một thao tác: thu bảng vào logo (nếu đang bật tùy chọn), kết quả hiện ở khung nhỏ dưới logo
+function autoCollapse(msg) {
+    const c = document.getElementById('ai-auto-collapse');
+    if (!c || c.checked) collapsePanel();
+    setStatus(msg);
+}
+
+// Giữ tiện ích nằm trên cùng: nếu logo bị thành phần khác của SMAS che thì đưa tiện ích ra sau cùng
+function keepOnTop() {
+    const c = document.getElementById('ai-smas-container');
+    const logo = c && c.querySelector('button');
+    if (!logo || !document.elementFromPoint) return;
+    const r = logo.getBoundingClientRect();
+    if (!r.width) return;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (top && !c.contains(top)) document.body.appendChild(c);
 }
 
 // Hoàn tất: đóng/xóa Gemini (nếu bật) rồi thu gọn bảng
@@ -5381,11 +5465,19 @@ if (IS_GEMINI) {
         }, 1500);
         console.log('[AI SMAS] đã nạp trên', location.hostname);
         try { createAIPanel(); } catch (e) { showFatal(e); }
+        // Bấm chuột ra ngoài trang SMAS thì bảng thu vào logo (bỏ qua thao tác do script tự bấm)
+        document.addEventListener('mousedown', e => {
+            if (!e.isTrusted || e.target === document.documentElement) return;   // documentElement: thanh cuộn trang
+            const c = document.getElementById('ai-smas-container');
+            const p = document.getElementById('ai-smas-panel');
+            if (c && p && p.style.display !== 'none' && !c.contains(e.target)) collapsePanel();
+        }, true);
         checkForUpdate();
         setInterval(checkForUpdate, 10 * 60 * 1000);
         setInterval(() => {
             try {
                 createAIPanel();
+                keepOnTop();
                 const known = String(bus.get('latestVersion', ''));     // trang dựng lại tiện ích thì khóa lại
                 if (known && cmpVersion(known, currentVersion()) > 0) showUpdateBanner(known, 0);
             } catch (e) { showFatal(e); }
