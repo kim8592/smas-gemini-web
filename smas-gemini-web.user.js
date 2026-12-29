@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.3.2
+// @version      5.3.3
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3584,8 +3584,8 @@ CURRICULUM["Giáo dục thể chất"].lessons["3"] = [
 
 const SUBJECT_KNTT = "Môn học theo sách KNTT (Lớp 1-5)";
 const SUBJECTS_BY_GRADE = {
-    "1": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm"],
-    "2": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm"],
+    "1": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm", "Tin học", "Tiếng Anh"],
+    "2": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm", "Tin học", "Tiếng Anh"],
     "3": ["Tiếng Việt", "Toán", "Tự nhiên và Xã hội", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm", "Tin học", "Công nghệ", "Tiếng Anh"],
     "4": ["Tiếng Việt", "Toán", "Khoa học", "Lịch sử và Địa lí", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm", "Tin học", "Công nghệ", "Tiếng Anh"],
     "5": ["Tiếng Việt", "Toán", "Khoa học", "Lịch sử và Địa lí", "Đạo đức", "Giáo dục thể chất", "Âm nhạc", "Mĩ thuật", "Hoạt động trải nghiệm", "Tin học", "Công nghệ", "Tiếng Anh"]
