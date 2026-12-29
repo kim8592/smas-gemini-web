@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.0.5
+// @version      5.1.0
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -4288,6 +4288,18 @@ function cmpVersion(a, b) {
     }
     return 0;
 }
+// Có bản mới thì khóa bảng tiện ích cho đến khi người dùng cập nhật
+function lockPanel() {
+    const panel = document.getElementById('ai-smas-panel');
+    if (!panel || panel.parentNode.id === 'ai-smas-locked') return;
+    const box = document.createElement('div');       // bọc bảng trong khối ẩn: bấm logo cũng không mở được
+    box.id = 'ai-smas-locked';
+    box.style.display = 'none';
+    panel.parentNode.insertBefore(box, panel);
+    box.appendChild(panel);
+    const mini = document.getElementById('ai-mini');
+    if (mini) mini.style.visibility = 'hidden';
+}
 function showUpdateBanner(newVer, tries) {
     if (document.getElementById('ai-update-banner')) return;
     const c = document.getElementById('ai-smas-container');
@@ -4295,10 +4307,11 @@ function showUpdateBanner(newVer, tries) {
     const b = document.createElement('div');
     b.id = 'ai-update-banner';
     b.style = 'clear:both; float:right; margin-top:5px; max-width:240px; background:#fff3cd; color:#664d03; border:1px solid #e0a800; border-radius:6px; padding:5px 8px; font-size:11px; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.3); line-height:1.4;';
-    b.textContent = '🔔 Có bản mới ' + newVer + ' (đang dùng ' + currentVersion() + '). Bấm vào đây để cập nhật, bấm "Cập nhật/Update" ở trang hiện ra, rồi nhấn F5 trang này.';
+    b.textContent = '🔒 Có bản mới ' + newVer + ' (đang dùng ' + currentVersion() + '). Cần cập nhật mới dùng tiếp được: bấm vào đây, chọn "Cập nhật/Update" ở trang hiện ra, rồi nhấn F5 trang này.';
     b.onclick = () => { window.open(UPDATE_RAW_URL, '_blank'); };
     const panel = document.getElementById('ai-smas-panel');
     c.insertBefore(b, panel && panel.parentNode === c ? panel : null);
+    lockPanel();
 }
 // Tải qua Tampermonkey để trang VTSMAS không chặn được; không có thì mới dùng fetch
 function fetchText(url) {
@@ -5370,7 +5383,13 @@ if (IS_GEMINI) {
         try { createAIPanel(); } catch (e) { showFatal(e); }
         checkForUpdate();
         setInterval(checkForUpdate, 10 * 60 * 1000);
-        setInterval(() => { try { createAIPanel(); } catch (e) { showFatal(e); } }, 3000);
+        setInterval(() => {
+            try {
+                createAIPanel();
+                const known = String(bus.get('latestVersion', ''));     // trang dựng lại tiện ích thì khóa lại
+                if (known && cmpVersion(known, currentVersion()) > 0) showUpdateBanner(known, 0);
+            } catch (e) { showFatal(e); }
+        }, 3000);
     }
 }
 
