@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.0.3
+// @version      5.0.4
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -4316,7 +4316,7 @@ async function checkForUpdate() {
     const known = String(bus.get('latestVersion', ''));       // bản mới đã thấy lần trước: hiện lại sau khi F5
     if (known && cmpVersion(known, currentVersion()) > 0) showUpdateBanner(known, 0);
     const last = Number(bus.get('lastUpdateCheck', 0)) || 0;
-    if (Date.now() - last < 6 * 3600 * 1000) return;          // tối đa 6 giờ kiểm tra một lần
+    if (Date.now() - last < 10 * 60 * 1000) return;            // tối đa 10 phút kiểm tra một lần
     bus.set('lastUpdateCheck', Date.now());
     try {
         const text = await fetchText(UPDATE_RAW_URL + '?t=' + Date.now());
@@ -5369,7 +5369,7 @@ if (IS_GEMINI) {
         console.log('[AI SMAS] đã nạp trên', location.hostname);
         try { createAIPanel(); } catch (e) { showFatal(e); }
         checkForUpdate();
-        setInterval(checkForUpdate, 3600 * 1000);
+        setInterval(checkForUpdate, 10 * 60 * 1000);
         setInterval(() => { try { createAIPanel(); } catch (e) { showFatal(e); } }, 3000);
     }
 }
