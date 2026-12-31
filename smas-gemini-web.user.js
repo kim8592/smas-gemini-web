@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.3.3
+// @version      5.3.8
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3554,6 +3554,28 @@ CURRICULUM["Mĩ thuật"].lessons["3"] = [
     { group: "Học kì 2", items: [
         "Cảnh vật quanh em", "Chân dung người thân trong gia đình", "Sinh hoạt trong gia đình", "An toàn giao thông"
     ]}
+];
+CURRICULUM["Mĩ thuật"].lessons["1"] = [
+    { group: "Học kì 1", items: [
+        "Mĩ thuật trong nhà trường", "Sáng tạo từ những chấm màu", "Nét vẽ của em",
+        "Sáng tạo từ những hình cơ bản", "Màu cơ bản trong mĩ thuật"
+    ] },
+    { group: "Học kì 2", items: [
+        "Sáng tạo từ những khối cơ bản", "Hoa quả", "Người thân của em", "Em là học sinh lớp 1"
+    ] }
+];
+CURRICULUM["Giáo dục thể chất"].lessons["1"] = [
+    { group: "Học kì 1", items: [
+        "Tư thế đứng nghiêm, đứng nghỉ", "Tập hợp đội hình hàng dọc, dóng hàng, điểm số",
+        "Tập hợp đội hình hàng ngang, dóng hàng, điểm số, dàn hàng, dồn hàng", "Động tác quay các hướng",
+        "Động tác vươn thở, động tác tay", "Động tác chân, động tác vặn mình, động tác bụng",
+        "Động tác phối hợp, động tác điều hòa"
+    ] },
+    { group: "Học kì 2", items: [
+        "Vận động của đầu, cổ", "Vận động của tay", "Vận động của chân", "Vận động phối hợp của cơ thể",
+        "Bóng rổ: Làm quen với bóng", "Bóng rổ: Động tác di chuyển không bóng",
+        "Bóng rổ: Động tác dẫn bóng", "Bóng rổ: Động tác ném rổ hai tay trước ngực"
+    ] }
 ];
 CURRICULUM["Giáo dục thể chất"].lessons["3"] = [
     { group: "Học kì 1", items: [
