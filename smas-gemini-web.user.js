@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.3.8
+// @version      5.4.9
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -3697,6 +3697,8 @@ let miniTimer = null;
 function setStatus(msg) {
     const el = document.getElementById('ai-stt');
     if (el) el.innerText = msg;
+    const step = document.getElementById('ai-busy-step');
+    if (step) step.textContent = msg.replace(/^(⏳|✍️)\s*/, '');
     // Khi bảng đang thu gọn thì hiện trạng thái ở khung nhỏ dưới logo
     const mini = document.getElementById('ai-mini');
     const panel = document.getElementById('ai-smas-panel');
@@ -4622,6 +4624,245 @@ async function xferCaptureAll(mode, khoi) {
     return res;
 }
 
+/* ============================== MỘT CHẠM: LẤY MỨC ĐẠT -> GHI NĂNG LỰC ĐẶC THÙ -> LƯU ============================== */
+const XFER_FACE_SUBJECT = 'Môn học & HĐGD';
+const XFER_FACE_NLDT = 'Năng lực đặc thù';
+const xferKey = t => normName(t || '').replace(/[^a-z0-9]/g, '');
+const XFER_FACES = [XFER_FACE_SUBJECT, 'Phẩm chất cơ bản', 'Năng lực chung', XFER_FACE_NLDT];
+
+// Các phần tử trong cùng, đang hiện, ngoài tiện ích, có chữ thuộc danh sách keys
+function xferByText(keys, root) {
+    const found = Array.from((root || document.body).querySelectorAll('*')).filter(el => {
+        if (el.closest('#ai-smas-container') || /^(SCRIPT|STYLE|OPTION|SELECT)$/.test(el.tagName)) return false;
+        const t = el.tagName === 'INPUT' ? el.value : el.textContent;
+        return !!t && t.length < 60 && keys.indexOf(xferKey(t)) >= 0 && el.getClientRects().length > 0;
+    });
+    return found.filter(el => !found.some(o => o !== el && el.contains(o)));
+}
+// Bấm như người thật: nhiều kiểu ô chọn chỉ nghe pointerdown/mousedown
+function xferRealClick(el) {
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(n => {
+        const E = (n.indexOf('pointer') === 0 && window.PointerEvent) ? PointerEvent : MouseEvent;
+        el.dispatchEvent(new E(n, { bubbles: true, cancelable: true, button: 0 }));
+    });
+    el.click();
+}
+// Vùng chứa ô "Mặt đánh giá" (tìm từ nhãn đi ra ngoài)
+function xferFaceBox() {
+    let el = xferByText(['matdanhgia'])[0];
+    for (let i = 0; el && i < 4; i++) {
+        el = el.parentElement;
+        if (el && el.querySelector('select, input, [role="combobox"], [role="listbox"], [class*="select"], [class*="dropdown"]')) return el;
+        if (el && xferByText(XFER_FACES.map(xferKey), el).length) return el;
+    }
+    return null;
+}
+// Chọn ô "Mặt đánh giá"; done() cho biết trang đã chuyển thật chưa. Không được thì trả về false.
+async function xferSwitchFace(face, done) {
+    if (done()) return true;
+    const want = xferKey(face);
+    const keys = XFER_FACES.map(xferKey);
+    const box = xferFaceBox();
+
+    // Cách 1: ô chọn chuẩn (kể cả loại bị ẩn phía sau ô chọn trang trí)
+    for (const select of document.querySelectorAll('select')) {
+        if (select.closest('#ai-smas-container')) continue;
+        const opt = Array.from(select.options).find(o => xferKey(o.textContent) === want);
+        if (!opt) continue;
+        select.value = opt.value;
+        ['input', 'change'].forEach(n => select.dispatchEvent(new Event(n, { bubbles: true })));
+        if (await xferWaitFor(done, 4000)) return true;
+    }
+
+    // Cách 2: bấm mở danh sách rồi bấm vào dòng cần chọn
+    const controls = [];
+    const add = el => { if (el && el.getClientRects().length > 0 && controls.indexOf(el) < 0) controls.push(el); };
+    if (box) {
+        xferByText(keys, box).forEach(add);
+        box.querySelectorAll('[role="combobox"], .ng-select-container, .k-dropdown-wrap, .k-dropdownlist, .select2-selection, .p-dropdown, .mat-select-trigger, .dropdown-toggle, input').forEach(add);
+    }
+    xferByText(keys).forEach(add);
+    for (const control of controls.slice(0, 5)) {
+        for (const click of [xferRealClick, el => el.click()]) {
+            click(control);
+            const item = await xferWaitFor(() => {
+                const list = xferByText([want]).filter(el => el !== control && !control.contains(el));
+                return list.find(el => el.closest('[role="option"], li, .ng-option, .k-item, .dropdown-item, .select2-results__option')) || list[list.length - 1];
+            }, 1500);
+            if (!item) continue;
+            xferRealClick(item);
+            if (await xferWaitFor(done, 5000)) return true;
+        }
+    }
+    return false;
+}
+// Không tự chọn được: cho thầy/cô sao chép cấu trúc ô chọn để gửi tác giả sửa đúng
+function xferReportFace() {
+    const box = xferFaceBox();
+    const html = box ? box.outerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/\s_ng[a-z]+-[a-z0-9-]+(="")?/g, '').replace(/\s+/g, ' ').slice(0, 1900) : 'Không tìm thấy nhãn Mặt đánh giá';
+    window.prompt('Tiện ích chưa tự chọn được ô "Mặt đánh giá". Thầy/cô bấm Ctrl+C để chép đoạn dưới, gửi cho tác giả:', html);
+}
+// Lớp che toàn trang khi đang chép: giáo viên không bấm nhầm được vào SMAS (script vẫn tự bấm được)
+function xferBusyKey(e) {
+    if (!e.isTrusted || e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) return;   // vẫn cho tải lại trang
+    e.preventDefault(); e.stopImmediatePropagation();
+}
+function xferBusy(on, opt) {
+    opt = opt || {};
+    const old = document.getElementById('ai-xfer-busy');
+    if (old) old.remove();
+    window.removeEventListener('keydown', xferBusyKey, true);
+    if (!on) return;
+    const cover = document.createElement('div');
+    cover.id = 'ai-xfer-busy';
+    cover.style.cssText = 'position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; cursor:wait; font-family:Arial,sans-serif;';
+    const el = (css, text, id) => {
+        const d = document.createElement('div');
+        d.style.cssText = css;
+        if (text) d.textContent = text;
+        if (id) d.id = id;
+        return d;
+    };
+    const box = el('width:400px; max-width:92vw; background:white; border-radius:16px; overflow:hidden; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,.4); line-height:1.4;');
+    const fx = document.createElement('style');
+    fx.textContent = '@keyframes ai-hourglass { 0% { transform: rotate(0deg); } 40%, 50% { transform: rotate(180deg); } 90%, 100% { transform: rotate(360deg); } }' +
+        '@keyframes ai-bar { 0% { left: -40%; } 100% { left: 100%; } }';
+
+    // Phần đầu: logo và tên người hỗ trợ
+    const head = el('background:linear-gradient(135deg,#0858d8,#0d7fe8); color:white; padding:18px 16px 16px;');
+    const logo = document.createElement('img');
+    logo.src = LOGO_DATA;
+    logo.alt = '';
+    logo.style.cssText = 'width:58px; height:58px; border-radius:14px; background:white; padding:2px; box-shadow:0 4px 12px rgba(0,0,0,.25);';
+    head.append(logo,
+        el('margin-top:10px; font-size:26px; font-weight:900; letter-spacing:1px; white-space:nowrap; text-shadow:0 2px 6px rgba(0,0,0,.3);', 'TRẦN TRỌNG KIM', 'ai-busy-author'),
+        el('margin-top:4px; font-size:14px;', opt.sub || 'đang hỗ trợ Thầy/Cô chép mức đạt'),
+        el('display:inline-block; margin-top:8px; padding:3px 12px; border-radius:20px; background:rgba(255,255,255,.18); font-size:12px; font-weight:bold; color:#ffe27a;', opt.badge || 'Môn học → Năng lực đặc thù', 'ai-busy-title'));
+
+    // Phần thân: đồng hồ cát, thanh chạy, bước đang làm
+    const body = el('padding:16px 22px 14px;');
+    const glass = el('display:inline-block; font-size:42px; line-height:1.2; animation:ai-hourglass 2s ease-in-out infinite;', '⏳', 'ai-busy-glass');
+    const track = el('position:relative; height:6px; margin:12px 0 10px; background:#e3edff; border-radius:3px; overflow:hidden;');
+    track.appendChild(el('position:absolute; top:0; bottom:0; width:40%; border-radius:3px; background:linear-gradient(90deg,#0858d8,#28a745); animation:ai-bar 1.3s linear infinite;'));
+    body.append(glass, track,
+        el('font-size:13px; font-weight:bold; color:#146c2e; min-height:19px;', '', 'ai-busy-step'),
+        el('margin-top:12px; padding:8px 10px; border-radius:8px; background:#fff6e0; border:1px solid #ffd978; color:#7a5200; font-size:12.5px;',
+            'Vui lòng chờ trong giây lát và không thao tác trên trang SMAS.', 'ai-busy-note'));
+
+    if (opt.cancel) {   // phải chờ Gemini nên luôn có lối thoát
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.id = 'ai-busy-cancel';
+        stopBtn.textContent = '✖ Hủy';
+        stopBtn.style.cssText = 'margin-top:10px; padding:5px 18px; font-size:12px; border:1px solid #bbb; border-radius:6px; background:white; color:#555; cursor:pointer;';
+        stopBtn.onclick = opt.cancel;
+        body.appendChild(stopBtn);
+        cover.style.cursor = 'default';
+    }
+    box.append(fx, head, body, el('padding:7px; background:#f4f7fc; border-top:1px solid #e3e9f3; color:#0858d8; font-size:12px; font-weight:bold;', 'Trường Tiểu học Khánh Bình'));
+    cover.appendChild(box);
+    document.body.appendChild(cover);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    window.addEventListener('keydown', xferBusyKey, true);
+}
+
+// Bảng kết quả: không chặn trang. Hoàn thành thì tự tắt; chưa lưu thì ở lại tới khi bấm ✖ để thầy/cô đọc kịp
+function xferResult(ok, msg) {
+    const old = document.getElementById('ai-xfer-result');
+    if (old) old.remove();
+    const card = document.createElement('div');
+    card.id = 'ai-xfer-result';
+    card.style.cssText = 'position:fixed; top:90px; left:50%; transform:translateX(-50%); z-index:2147483647; width:380px; max-width:92vw; background:white; border-radius:12px; overflow:hidden; text-align:center; box-shadow:0 12px 36px rgba(0,0,0,.35); font-family:Arial,sans-serif; line-height:1.4;';
+    const head = document.createElement('div');
+    head.textContent = ok ? '✅ HOÀN THÀNH' : (/nhận xét/.test(msg) ? '⚠️ CHƯA XONG' : '⚠️ CHƯA LƯU');
+    head.style.cssText = 'padding:10px 34px; font-size:18px; font-weight:bold; color:white; background:' + (ok ? 'linear-gradient(135deg,#0858d8,#0d7fe8)' : '#b35c00') + ';';
+    const body = document.createElement('div');
+    body.textContent = msg.replace(/^(✅|⚠️)\s*/, '');
+    body.style.cssText = 'padding:12px 16px; font-size:13px; color:#333;';
+    const close = document.createElement('span');
+    close.textContent = '✖';
+    close.style.cssText = 'position:absolute; top:9px; right:12px; color:white; cursor:pointer; font-size:15px;';
+    close.onclick = () => card.remove();
+    card.append(head, body, close);
+    document.body.appendChild(card);
+    if (ok) setTimeout(() => card.remove(), msg.indexOf('Lưu ý') >= 0 ? 8000 : 3000);
+}
+
+async function xferWaitFor(test, ms) {
+    const start = Date.now();
+    while (Date.now() - start < ms) {
+        const v = test();
+        if (v) return v;
+        await sleep(300);
+    }
+    return null;
+}
+// Bảng Năng lực đặc thù đã tải xong chưa (đúng trang, đúng số cột, đúng kỳ, dữ liệu đứng yên 2 giây)
+async function xferWaitNldt(mode, khoi, ms) {
+    let sig = null, since = 0;
+    return xferWaitFor(() => {
+        const text = document.body.innerText || document.body.textContent || '';
+        if (!/Trong cột\s+NL\s*\d/i.test(text) || xferRows().length === 0) return null;
+        const all = xferPlanAll(mode === 'GK' ? 2 : (khoi === '12' ? 8 : 10), khoi, true);
+        if (all.error || all.term !== mode) return null;
+        const now = xferSignature();
+        if (now !== sig) { sig = now; since = Date.now(); return null; }
+        return Date.now() - since >= 2000 ? all : null;
+    }, ms);
+}
+function xferFindSave() {
+    const found = xferByText(['luu']);
+    const buttons = Array.from(new Set(found.map(el => el.closest('button,a') || el)));
+    return buttons.length === 1 && !buttons[0].disabled ? buttons[0] : null;
+}
+// Trả về { saved, msg }. Chỉ bấm Lưu khi mọi thứ khớp hoàn toàn.
+async function xferAutoRun(mode, khoi) {
+    const pageText = () => document.body.innerText || document.body.textContent || '';
+    const stop = msg => ({ saved: false, msg: '⚠️ ' + msg });
+    const hasTabs = () => XFER_BY_KHOI[khoi].some(n => xferFindTab(n));
+    setStatus('⏳ Đang mở "' + XFER_FACE_SUBJECT + '"...');
+    const onSubjects = () => !/Trong cột\s+(NL|PC)\s*\d/i.test(pageText()) && XFER_BY_KHOI[khoi].filter(n => xferFindTab(n)).length >= 2;
+    if (!await xferSwitchFace(XFER_FACE_SUBJECT, onSubjects)) {
+        xferBusy(false);
+        xferReportFace();
+        setStatus('👉 Thầy/cô chọn "Mặt đánh giá" = ' + XFER_FACE_SUBJECT + ', tiện ích sẽ chạy tiếp.');
+        if (!await xferWaitFor(hasTabs, 60000)) return stop('Không thấy thẻ môn học. Chưa ghi gì.');
+        xferBusy(true);
+    }
+    const r = await xferCaptureAll(mode, khoi);
+    const lack = [];
+    if (r.failed.length) lack.push('Không mở được: ' + r.failed.join(', ') + '.');
+    if (r.empty.length) lack.push('Chưa có mức đạt: ' + r.empty.join(', ') + '.');
+    if (r.missing.length) lack.push('Không thấy thẻ môn: ' + r.missing.join(', ') + '.');
+    if (r.failed.length || r.done.length === 0) return stop((lack.join(' ') || 'Không lấy được môn nào.') + ' Chưa ghi gì, hãy thử lại.');
+
+    await sleep(1500);   // chờ bảng môn đầu tiên tải xong rồi mới chuyển mặt đánh giá
+    setStatus('⏳ Đang mở "' + XFER_FACE_NLDT + '"...');
+    const switched = await xferSwitchFace(XFER_FACE_NLDT, () => /Trong cột\s+NL\s*\d/i.test(pageText()));
+    let all = switched ? await xferWaitNldt(mode, khoi, 20000) : null;
+    if (!all) {
+        xferBusy(false);
+        if (!switched) xferReportFace();
+        setStatus('👉 Thầy/cô chọn "Mặt đánh giá" = ' + XFER_FACE_NLDT + ', tiện ích sẽ ghi tiếp.');
+        all = await xferWaitNldt(mode, khoi, 60000);
+    }
+    if (!all) return stop('Không thấy bảng Năng lực đặc thù đúng số cột của khối. Chưa ghi gì.');
+    if (!document.getElementById('ai-xfer-busy')) xferBusy(true);
+
+    const res = await xferExecuteAll(all);
+    if (all.skipped.length) lack.push('Chưa ghi (thiếu mức đạt môn): ' + all.skipped.join(', ') + '.');
+    if (res.nomatch.size) lack.push('Không khớp tên: ' + Array.from(res.nomatch).join(', ') + '.');
+    if (res.failed) lack.push('Lỗi ' + res.failed + ' ô.');
+    const done = '✅ Đã ghi ' + res.written + ' ô ' + (mode === 'GK' ? 'giữa kỳ' : 'cuối kỳ') + '.';
+    if (lack.length) return stop('Đã ghi ' + res.written + ' ô nhưng CHƯA LƯU. ' + lack.join(' ') + ' Thầy/cô kiểm tra rồi tự bấm Lưu.');
+    if (res.written === 0) return { saved: true, msg: '✅ Đã ghi 0 ô: mức đạt trên SMAS đã đúng sẵn, không cần lưu.' };
+    const save = xferFindSave();
+    if (!save) return stop(done.slice(2) + ' Không tìm được nút Lưu, thầy/cô tự bấm Lưu.');
+    await sleep(500);
+    xferRealClick(save);
+    return { saved: true, msg: done + ' Đã Lưu.' + (r.same.length ? ' Lưu ý: môn ' + r.same.join(', ') + ' có mức đạt giống hệt môn lấy trước.' : '') };
+}
+
 // Bước 2: lập kế hoạch ghi (chưa ghi gì)
 function xferPlan(colIdx, term, sourceNames, rule, overwrite) {
     const st = loadXfer();
@@ -4855,17 +5096,18 @@ function createAIPanel() {
         <button id="btn-run-auto" style="width:100%; padding:9px; background:#28a745; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">🚀 BẮT ĐẦU GHI</button>
         <p id="ai-stt" style="font-size:11px; margin:5px 0; text-align:center; color:blue;">Sẵn sàng!</p>
 
-        <details id="ai-xfer" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px; margin-top:4px;">
-            <summary style="cursor:pointer; color:white; background:#146c2e; font-weight:bold; padding:8px 6px; border-radius:5px; margin-bottom:4px;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
-            <div style="margin:6px 0 3px; color:#555;"><b>Bước 1</b> (ở trang Đánh giá môn học, chọn đúng Giữa kỳ / Cuối kỳ ở trên): chọn khối rồi bấm nút lấy tất cả.</div>
-            <div style="margin-top:4px; font-size:11px;">Khối:
-                <select id="ai-xfer-khoi" style="padding:3px; font-size:11px; border:1px solid #ccc; border-radius:4px;">
+        <div style="margin-top:4px; padding-top:4px; border-top:1px dashed #ccc; font-size:12px; font-weight:bold; color:#146c2e;">Chọn khối:
+                <select id="ai-xfer-khoi" style="padding:4px; font-size:12px; margin-left:4px; cursor:pointer; border:1px solid #ccc; border-radius:4px;">
                     <option value="12">Lớp 1, 2</option>
                     <option value="345">Lớp 3, 4, 5</option>
                 </select>
             </div>
-            <button type="button" id="ai-xfer-all" style="width:100%; margin:4px 0; padding:5px; font-size:11px; background:#0d6efd; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">⚡ Tự mở từng môn và lấy tất cả</button>
+        <details id="ai-xfer" style="font-size:11px; margin-top:4px;">
+            <summary style="list-style:none; text-align:center; cursor:pointer; color:white; background:#146c2e; font-weight:bold; padding:8px 6px; border-radius:5px; margin-bottom:4px;">🔁 Chép mức đạt môn học → năng lực đặc thù</summary>
+            <div style="margin:6px 0 3px; color:#555;">Chọn <b>Giữa kỳ</b> hoặc <b>Cuối kỳ</b> ở trên, kiểm tra khối rồi bấm nút bên dưới. Tiện ích tự chép và <b>Lưu</b>.</div>
+            <button type="button" id="ai-xfer-all" style="width:100%; margin:4px 0; padding:5px; font-size:11px; background:#0d6efd; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">⚡ Tự chép mức đạt và Lưu</button>
             <div id="ai-xfer-saved" style="color:#666; margin:3px 0;">Chưa lấy môn nào.</div>
+            <div id="ai-xfer-step2" style="display:none;">
             <div style="margin:6px 0 3px; color:#555;"><b>Bước 2</b> (ở trang Năng lực đặc thù): <b>bấm chọn cột đích</b> (1 ô năng lực bất kỳ của kỳ cần ghi), rồi bấm <b>Ghi luôn</b> để ghi tất cả năng lực.</div>
             <div style="display:flex; gap:4px;">
                 <select id="ai-xfer-comp" style="display:none; flex:1; min-width:0; padding:4px; font-size:11px; border:1px solid #ccc; border-radius:4px;"></select>
@@ -4885,6 +5127,7 @@ function createAIPanel() {
             <div id="ai-xfer-preview" style="display:none; margin-top:6px; border:1px solid #ddd; border-radius:4px; padding:4px; background:#fafafa;"></div>
             <button type="button" id="ai-xfer-dump" style="width:100%; margin-top:6px; padding:4px; font-size:10px; background:white; color:#777; border:1px dashed #bbb; border-radius:4px; cursor:pointer;">📋 Sao chép cấu trúc bảng (gửi tác giả nếu ghi sai cột)</button>
             <textarea id="ai-xfer-dump-box" readonly style="display:none; width:100%; height:70px; margin-top:4px; font-size:10px; box-sizing:border-box;"></textarea>
+            </div>
         </details>
 
         <details id="ai-more" style="font-size:11px; border-top:1px dashed #ccc; padding-top:4px;">
@@ -4935,6 +5178,7 @@ function createAIPanel() {
         #ai-smas-container select:hover, #ai-smas-container textarea:hover {
             box-shadow: 0 0 0 2px rgba(8,88,216,.45);
         }
+        #ai-xfer > summary::-webkit-details-marker { display: none; }
         #ai-smas-container summary:hover { filter: brightness(1.2); box-shadow: 0 3px 8px rgba(0,0,0,.25); }
         #ai-smas-container label:hover { background-color: #e3efff; border-radius: 4px; }
         #ai-smas-container input[type="radio"], #ai-smas-container input[type="checkbox"] { cursor: pointer; }
@@ -5149,6 +5393,10 @@ function createAIPanel() {
     const xKhoi = document.getElementById('ai-xfer-khoi');
     xKhoi.value = String(bus.get('lastKhoi', '345')) === '12' ? '12' : '345';
     xKhoi.onchange = () => bus.set('lastKhoi', xKhoi.value);
+    // Gợi ý sẵn khối theo tên lớp khi rê chuột vào bảng; giáo viên đã tự chọn thì giữ nguyên
+    let khoiChosen = false;
+    xKhoi.addEventListener('change', () => { khoiChosen = true; });
+    panel.addEventListener('mouseenter', () => { if (!khoiChosen) syncKhoi(); });
     const syncKhoi = () => { const k = xferDetectKhoi(); if (k) xKhoi.value = k; };
     document.getElementById('ai-xfer').addEventListener('toggle', syncKhoi);
     // Mở mục "Chép mức đạt môn học" thì tự cuộn bảng cho mục này lên trên cùng, khỏi phải kéo tay
@@ -5157,29 +5405,39 @@ function createAIPanel() {
         if (!d.open) return;
         setTimeout(() => { panel.scrollTop += d.getBoundingClientRect().top - panel.getBoundingClientRect().top - 40; }, 0);
     });
-    xAll.onclick = async () => {
-        const radio = document.querySelector('input[name="ai-mode"]:checked');
-        if (!radio) return alert('Hãy chọn Giữa kỳ hoặc Cuối kỳ trước.');
-        const kyText = radio.value === 'GK' ? 'giữa kỳ' : 'cuối kỳ';
-        const khoiText = xKhoi.value === '12' ? 'lớp 1, 2' : 'lớp 3, 4, 5';
-        if (!confirm('Tiện ích sẽ lần lượt mở từng môn (khối ' + khoiText + ') và lấy mức đạt ' + kyText + '.\n\nNếu trang có dữ liệu chưa Lưu, hãy bấm Hủy rồi Lưu trước. Trong lúc chạy, thầy/cô không bấm vào trang.')) return;
-        xAll.disabled = true;
-        try {
-            const r = await xferCaptureAll(radio.value, xKhoi.value);
-            refreshXferSaved(); refreshXferSrcs();
-            if (r.labels.length === 0) { setStatus('⚠️ Không thấy thẻ môn học. Hãy mở "Đánh giá môn học & HĐGD".'); return; }
-            // Chỉ dừng lại báo khi có môn KHÔNG MỞ ĐƯỢC; còn lại ghi chú trong bảng và thu vào logo
-            const notes = [];
-            if (r.failed.length) notes.push('Không mở được: ' + r.failed.join(', ') + ' (bấm nút lấy tất cả lần nữa).');
-            if (r.empty.length) notes.push('Chưa có mức đạt: ' + r.empty.join(', ') + '.');
-            if (r.missing.length) notes.push('Không thấy thẻ môn: ' + r.missing.join(', ') + '.');
-            if (r.same.length) notes.push('Nên kiểm tra, mức đạt giống hệt môn trước: ' + r.same.join(', ') + '.');
-            setStatus(notes.length ? '⚠️ ' + notes.join(' ') : 'Sẵn sàng!');
-            if (r.failed.length || r.done.length === 0) { alert(notes.join('\n') || 'Không lấy được môn nào.'); return; }
-            panel.style.display = 'none';      // lấy xong: thu bảng vào logo
-            mini.style.display = 'none';
-        } finally { xAll.disabled = false; }
+    // Bấm dòng "Chép mức đạt" (đang đóng) là chạy luôn; bấm Hủy thì dùng từng bước như cũ
+    let xRunning = false;
+    const xBox = document.getElementById('ai-xfer');
+    const xStart = async () => {
+            if (xRunning) return;
+            const radio = document.querySelector('input[name="ai-mode"]:checked');
+            if (!radio) return alert('Hãy chọn Giữa kỳ hoặc Cuối kỳ trước, rồi đóng và bấm lại dòng này.');
+            const ky = radio.value === 'GK' ? 'GIỮA KỲ' : 'CUỐI KỲ';
+            const khoi = xKhoi.value;
+            if (!confirm('Tự chép mức đạt môn học sang Năng lực đặc thù:\n• ' + ky + ', khối ' + (khoi === '12' ? '1, 2' : '3, 4, 5') + ', học kỳ đang chọn trên SMAS\n• Ghi đè mức đang có ở các cột này rồi bấm LƯU\n\nNếu trang còn dữ liệu chưa Lưu, hãy bấm Hủy.\nTrong lúc chạy, thầy/cô không bấm vào trang.')) return;
+            xRunning = true; xAll.disabled = true;
+            collapsePanel();
+            try {
+                xferBusy(true);
+                const res = await xferAutoRun(radio.value, khoi);
+                if (res.saved) await sleep(1500);   // chờ SMAS lưu xong rồi mới mở khóa
+                xferBusy(false);
+                curPick = null; refreshXferCol(); refreshXferSaved(); refreshXferSrcs();
+                setStatus(res.msg);
+                const miniBox = document.getElementById('ai-mini');
+                if (miniBox) miniBox.style.display = 'none';
+                xferResult(res.saved, res.msg);
+            } catch (e) {
+                xferBusy(false);
+                console.error(e);
+                xferResult(false, 'Lỗi khi tự chép: ' + e.message + '. Thầy/cô kiểm tra lại bảng.');
+            } finally { xferBusy(false); xRunning = false; xAll.disabled = false; }
     };
+    xBox.querySelector('summary').addEventListener('click', e => {
+        e.preventDefault();
+        if (!xRunning) setTimeout(xStart, 50);
+    });
+    xAll.onclick = xStart;
     document.getElementById('ai-xfer-clear').onclick = () => {
         saveXfer({ subjects: {} });
         refreshXferSaved(); refreshXferSrcs();
@@ -5363,6 +5621,15 @@ function createAIPanel() {
         }
 
         if (auto) {
+            const run = currentRun;
+            collapsePanel();   // thu bảng vào logo như lúc chép mức đạt
+            xferBusy(true, {
+                sub: 'đang hỗ trợ Thầy/Cô viết nhận xét',
+                badge: 'Nhận xét: ' + category.replace(/\s*\(.*\)/, ''),
+                cancel: () => { run.done = true; bus.set('pendingPrompt', ''); bus.set('expectedCount', 0); xferBusy(false); setStatus('Đã hủy viết nhận xét.'); }
+            });
+            // Quá 5 phút chưa xong thì tự mở khóa trang (kết quả về muộn vẫn được ghi)
+            setTimeout(() => { if (currentRun === run && !run.done) xferBusy(false); }, 300000);
             setStatus('⏳ Đang gửi sang Gemini...');
         } else if (copied) {
             setStatus('📋 Đã sao chép! Qua Gemini bấm Ctrl+V rồi Enter.');
@@ -5397,7 +5664,7 @@ function autoCollapse(msg) {
 function keepOnTop() {
     const c = document.getElementById('ai-smas-container');
     const logo = c && c.querySelector('button');
-    if (!logo || !document.elementFromPoint) return;
+    if (!logo || !document.elementFromPoint || document.getElementById('ai-xfer-busy')) return;
     const r = logo.getBoundingClientRect();
     if (!r.width) return;
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -5456,14 +5723,22 @@ function handleFinal(raw) {
     if (!obj || obj.runId !== currentRun.id) return;
     currentRun.done = true;
     bus.set('expectedCount', 0);
-    distributeComments(obj.text).then(() => finishRun(obj.runId));
+    distributeComments(obj.text).then(n => {
+        xferBusy(false);
+        finishRun(obj.runId);
+        xferResult(n > 0, n > 0 ? 'Đã viết nhận xét cho ' + n + ' em. Thầy/cô kiểm tra rồi bấm Lưu trên SMAS.' : 'Chưa ghi được nhận xét nào, thầy/cô kiểm tra lại bảng.');
+    }).catch(e => {
+        console.error(e);
+        xferBusy(false);
+        xferResult(false, 'Lỗi khi ghi nhận xét: ' + e.message);
+    });
 }
 function handleSendStatus(v) {
     if (!v || !currentRun) return;
     const parts = String(v).split(':');
     if (parts[1] !== currentRun.id) return;
     if (parts[0] === 'ok') setStatus('⏳ Đã gửi, đang chờ Gemini trả lời...');
-    else if (parts[0] === 'fail') setStatus('⚠️ Không tự gửi được. Nội dung đã sao chép sẵn: qua Gemini bấm Ctrl+V rồi Enter.');
+    else if (parts[0] === 'fail') xferBusy(false), setStatus('⚠️ Không tự gửi được. Nội dung đã sao chép sẵn: qua Gemini bấm Ctrl+V rồi Enter.');
 }
 
 if (IS_GEMINI) {
