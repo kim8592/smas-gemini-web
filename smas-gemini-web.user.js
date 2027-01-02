@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI SMAS Tự Động - VTSMAS (dùng Gemini web)
 // @namespace    smas-ai-tran-trong-kim
-// @version      5.5.1
+// @version      5.6.1
 // @description  Viết nhận xét SMAS bằng Gemini (tài khoản web, không cần API key): tự gửi, tự đọc, tự ghi vào VTSMAS, tự đóng Gemini
 // @author       Trần Trọng Kim
 // @icon         https://raw.githubusercontent.com/kim8592/smas-gemini-web/main/logo.png
@@ -22,6 +22,8 @@
 // @grant        GM_openInTab
 // @grant        window.close
 // @connect      raw.githubusercontent.com
+// @connect      script.google.com
+// @connect      script.googleusercontent.com
 // ==/UserScript==
 
 (function () {
@@ -4703,6 +4705,87 @@ function xferReportFace() {
 }
 // Lớp che toàn trang khi đang chép: giáo viên không bấm nhầm được vào SMAS (script vẫn tự bấm được)
 // Phông chữ tròn kiểu tiểu học "Baloo 2" (giấy phép SIL OFL), nhúng sẵn nên không cần tải từ mạng
+/* ---------- Ghi nhận người cài tiện ích (gửi về Google Trang tính của tác giả) ----------
+   Chỉ gửi: mã máy ngẫu nhiên, họ tên + trường (nếu thầy/cô tự nhập), phiên bản. Không gửi dữ liệu học sinh. */
+const AI_STAT_URL = 'https://script.google.com/macros/s/AKfycbwM4TtYXeJyZFwShUkZjuokXQH8iA1-XHa7Ru_SscVAb_kiBRyU0Zw_RKt5rIZqtNrgug/exec';
+
+function aiStatSend() {
+    if (typeof GM_xmlhttpRequest !== 'function' || !HAS_GM) return;
+    let id = GM_getValue('aiStatId', '');
+    if (!id) {
+        id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        GM_setValue('aiStatId', id);
+    }
+    const info = GM_getValue('aiStatInfo', null) || {};
+    const key = new Date().toDateString() + '|' + currentVersion() + '|' + (info.ten || '') + '|' + (info.truong || '');
+    if (GM_getValue('aiStatLast', '') === key) return;          // mỗi ngày chỉ gửi 1 lần
+    try {
+        GM_xmlhttpRequest({
+            method: 'POST',
+            url: AI_STAT_URL,
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            data: JSON.stringify({ id: id, ten: info.ten || '', truong: info.truong || '', ver: currentVersion() }),
+            timeout: 20000,
+            onload: r => { if (r.status === 200 && String(r.responseText).trim() === 'ok') GM_setValue('aiStatLast', key); }
+        });
+    } catch (e) {}
+}
+
+// Bắt buộc nhập họ tên + trường mới dùng được tiện ích (chỉ nhập một lần). Trang SMAS vẫn dùng bình thường.
+function aiStatRegistered() {
+    if (!HAS_GM) return true;
+    const info = GM_getValue('aiStatInfo', null);
+    return !!(info && info.ten && info.truong);
+}
+
+function aiStatStart() {
+    if (aiStatRegistered()) { aiStatSend(); return; }
+    // Chưa đăng ký: chặn mọi thao tác trên tiện ích (trừ thông báo cập nhật), bấm vào thì hiện bảng nhập
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(type => window.addEventListener(type, e => {
+        if (aiStatRegistered()) return;
+        const t = e.target;
+        if (!t || !t.closest || !t.closest('#ai-smas-container') || t.closest('#ai-update-banner')) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (type === 'click') { collapsePanel(); aiStatAsk(); }
+    }, true));
+    collapsePanel();
+    aiStatAsk();
+}
+
+function aiStatAsk() {
+    if (document.getElementById('ai-stat-box')) return;
+    aiLoadKidFont();
+    const box = document.createElement('div');
+    box.id = 'ai-stat-box';
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
+    const inp = 'display:block;width:100%;box-sizing:border-box;margin:8px 0 0;padding:9px 12px;border:2px solid #bcdcff;border-radius:10px;font-size:14px;font-family:inherit;color:#222;background:#fff;';
+    box.innerHTML =
+        '<div style="width:340px;max-width:92vw;background:#fffdf6;border:4px solid #1480e8;border-radius:18px;overflow:hidden;font-family:' + AI_KID_FONT + ';box-shadow:0 12px 36px rgba(0,0,0,.35);">' +
+          '<div style="background:#1470e0;color:#fff;padding:12px;text-align:center;font-size:17px;">👋 Chào Thầy/Cô!</div>' +
+          '<div style="padding:14px 18px;font-size:13px;color:#333;line-height:1.5;">' +
+            'Thầy/cô vui lòng nhập <b>họ tên và trường</b> để bắt đầu dùng tiện ích của thầy <b>Trần Trọng Kim</b>.' +
+            '<input id="ai-stat-ten" maxlength="60" placeholder="Họ và tên (bắt buộc)" style="' + inp + '">' +
+            '<input id="ai-stat-truong" maxlength="80" placeholder="Trường (bắt buộc)" style="' + inp + '">' +
+            '<div id="ai-stat-err" style="display:none;color:#d33;font-size:12px;margin-top:6px;">Thầy/cô nhập đủ họ tên và trường nhé.</div>' +
+            '<div style="font-size:11.5px;color:#777;margin-top:8px;">Thông tin gửi đến tác giả gồm: tên, trường, phiên bản, ngày dùng và một mã máy ngẫu nhiên. Không gửi dữ liệu học sinh.</div>' +
+            '<button type="button" id="ai-stat-ok" style="display:block;width:100%;margin-top:12px;padding:10px;border:0;border-radius:20px;background:#1e9e4a;color:#fff;font-size:14px;cursor:pointer;font-family:inherit;">Bắt đầu dùng</button>' +
+            '<button type="button" id="ai-stat-close" style="display:block;margin:8px auto 0;border:0;background:none;color:#888;font-size:12px;cursor:pointer;font-family:inherit;text-decoration:underline;">Đóng (chưa dùng tiện ích)</button>' +
+          '</div>' +
+        '</div>';
+    ['keydown', 'keyup', 'keypress'].forEach(t => box.addEventListener(t, e => e.stopPropagation()));
+    document.body.appendChild(box);
+    box.querySelector('#ai-stat-close').onclick = () => box.remove();
+    box.querySelector('#ai-stat-ok').onclick = () => {
+        const ten = box.querySelector('#ai-stat-ten').value.trim();
+        const truong = box.querySelector('#ai-stat-truong').value.trim();
+        if (ten.length < 2 || truong.length < 2) { box.querySelector('#ai-stat-err').style.display = 'block'; return; }
+        GM_setValue('aiStatInfo', { ten: ten, truong: truong });
+        box.remove();
+        aiStatSend();
+    };
+}
+
 const AI_KID_FONT = "'AiBaloo', 'Arial Rounded MT Bold', 'Segoe UI', Arial, sans-serif";
 function aiLoadKidFont() {
     if (window.__aiKidFont || !window.FontFace || !document.fonts) return;
@@ -5792,6 +5875,7 @@ if (IS_GEMINI) {
         }, true);
         checkForUpdate();
         setInterval(checkForUpdate, 10 * 60 * 1000);
+        try { aiStatStart(); } catch (e) {}
         setInterval(() => {
             try {
                 createAIPanel();
